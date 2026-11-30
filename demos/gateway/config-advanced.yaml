@@ -12,25 +12,25 @@
 #    automatically promotes the request to "big-model".
 
 model_list:
-  # Two local DMR models registered under the same alias.
+  # Two local llmman models registered under the same alias.
   # Requests for "fast-model" are round-robined across both.
   - model_name: fast-model
     params:
-      model: docker_model_runner/ai/smollm2
+      model: llmman/smollm2
 
   - model_name: fast-model
     params:
-      model: docker_model_runner/ai/qwen3:0.6B-Q4_0
+      model: llmman/qwen3:0.6B-Q4_0
 
   # Larger fallback model
   - model_name: big-model
     params:
-      model: docker_model_runner/ai/gemma3
+      model: llmman/gemma3
 
   # Embedding model
   - model_name: embeddings
     params:
-      model: docker_model_runner/ai/nomic-embed-text-v1.5
+      model: llmman/nomic-embed-text-v1.5
 
 general_settings:
   master_key: demo-secret

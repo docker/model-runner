@@ -14,7 +14,7 @@ use super::{build_api_url, parse_upstream_error, resolve_api_key, ByteStream, Pr
 ///
 /// Works for OpenAI and any provider that speaks the OpenAI REST API format:
 /// Together AI, Groq, Mistral, DeepSeek, Fireworks, OpenRouter, vLLM, Ollama,
-/// Docker Model Runner, and more.
+/// llmman, Docker Model Runner, and more.
 pub struct OpenAIProvider {
     client: Client,
 }

@@ -8,7 +8,9 @@ use std::pin::Pin;
 
 use crate::config::ModelParams;
 use crate::error::AppError;
-use crate::types::{ChatCompletionRequest, ChatCompletionResponse, EmbeddingRequest, EmbeddingResponse};
+use crate::types::{
+    ChatCompletionRequest, ChatCompletionResponse, EmbeddingRequest, EmbeddingResponse,
+};
 
 /// A boxed stream of bytes (SSE chunks) or errors.
 pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, AppError>> + Send>>;
@@ -60,6 +62,7 @@ pub fn resolve_provider(provider_name: &str) -> Result<Box<dyn Provider>, AppErr
         | "vllm"
         | "lm_studio"
         | "huggingface"
+        | "llmman"
         | "docker_model_runner" => Ok(Box::new(openai::OpenAIProvider::new())),
         "anthropic" => Ok(Box::new(anthropic::AnthropicProvider::new())),
         "azure" | "azure_ai" => Ok(Box::new(openai::OpenAIProvider::new())),
@@ -99,6 +102,9 @@ pub fn build_api_url(provider_name: &str, params: &ModelParams, endpoint: &str) 
         "ollama" => format!("http://localhost:11434/v1{}", endpoint),
         "vllm" => format!("http://localhost:8000/v1{}", endpoint),
         "lm_studio" => format!("http://localhost:1234/v1{}", endpoint),
+        // llmman serves OpenAI-compatible endpoints under /v1 on its default
+        // port (LLMMAN_HOST defaults to 127.0.0.1:17434).
+        "llmman" => format!("http://localhost:17434/v1{}", endpoint),
         // Docker Model Runner exposes an OpenAI-compatible API at this base URL.
         // The engine path segment (engines/llama.cpp) is the default; users can
         // override via api_base if they target a different engine.
@@ -141,6 +147,10 @@ pub fn resolve_api_key(provider_name: &str, params: &ModelParams) -> Option<Stri
         "sambanova" => "SAMBANOVA_API_KEY",
         "deepinfra" => "DEEPINFRA_API_KEY",
         "azure" | "azure_ai" => "AZURE_API_KEY",
+        // The key the llmman CLI presents to a daemon that requires API keys;
+        // a daemon bound to loopback needs none, so an unset variable sends
+        // no Authorization header.
+        "llmman" => "LLMMAN_API_KEY",
         // Docker Model Runner runs locally and does not require an API key.
         // Return None so no Authorization header is sent.
         "docker_model_runner" | "ollama" | "vllm" | "lm_studio" => return None,
@@ -167,5 +177,67 @@ pub fn parse_upstream_error(status: StatusCode, body: &str) -> AppError {
             status,
             message: body.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(model: &str) -> ModelParams {
+        ModelParams {
+            model: model.to_string(),
+            api_key: None,
+            api_base: None,
+            api_version: None,
+            timeout: None,
+            max_retries: None,
+        }
+    }
+
+    #[test]
+    fn llmman_is_a_known_openai_compatible_provider() {
+        assert!(resolve_provider("llmman").is_ok());
+    }
+
+    #[test]
+    fn llmman_defaults_to_its_local_daemon() {
+        let p = params("llmman/smollm2");
+        assert_eq!(
+            build_api_url("llmman", &p, "/chat/completions"),
+            "http://localhost:17434/v1/chat/completions"
+        );
+        assert_eq!(
+            build_api_url("llmman", &p, "/embeddings"),
+            "http://localhost:17434/v1/embeddings"
+        );
+    }
+
+    #[test]
+    fn llmman_api_base_overrides_the_default() {
+        let mut p = params("llmman/smollm2");
+        p.api_base = Some("https://llmman.example:17434/v1/".to_string());
+        assert_eq!(
+            build_api_url("llmman", &p, "/chat/completions"),
+            "https://llmman.example:17434/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn llmman_key_comes_from_params_then_llmman_api_key() {
+        let mut p = params("llmman/smollm2");
+        p.api_key = Some("from-config".to_string());
+        assert_eq!(
+            resolve_api_key("llmman", &p).as_deref(),
+            Some("from-config")
+        );
+
+        // The only test that touches LLMMAN_API_KEY, so it cannot race another.
+        let p = params("llmman/smollm2");
+        std::env::remove_var("LLMMAN_API_KEY");
+        assert_eq!(resolve_api_key("llmman", &p), None);
+        std::env::set_var("LLMMAN_API_KEY", "from-env");
+        assert_eq!(resolve_api_key("llmman", &p).as_deref(), Some("from-env"));
+        std::env::remove_var("LLMMAN_API_KEY");
     }
 }

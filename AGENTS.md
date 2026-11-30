@@ -53,9 +53,9 @@ of calling `goleak.VerifyTestMain`.
 
 ## Project documentation
 
-- [README.md](./README.md) — project overview, building from source, API examples, and Makefile usage
-- [METRICS.md](./METRICS.md) — aggregated metrics endpoint documentation
-- [Model CLI README](./cmd/cli/README.md) — CLI plugin (`docker model`) documentation
-- [Helm chart](./charts/docker-model-runner/README.md) — Kubernetes deployment guide
+- [README.md](./README.md) — llmman installation and usage, the engines it runs, and building this repository with the Makefile
+- [METRICS.md](./METRICS.md) — Prometheus metrics endpoint documentation
+- [CLI README](./cmd/cli/README.md) — llmman command line, and development notes for the Go CLI sources
+- [Kubernetes guide](./charts/docker-model-runner/README.md) — llmman on Kubernetes (CSI driver, examples, Helm values)
+- [llmman documentation](https://github.com/llmmanorg/llmman/tree/main/docs) — commands, API, backends, configuration, providers and Kubernetes reference
 - [Model Specification](https://github.com/docker/model-spec/blob/main/spec.md) — model packaging specification
-- [Docker Docs](https://docs.docker.com/ai/model-runner/get-started/) — official Docker Model Runner documentation

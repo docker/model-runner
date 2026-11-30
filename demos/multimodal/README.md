@@ -10,53 +10,28 @@ This demo is based on the excellent work by [ngxson/smolvlm-realtime-webcam](htt
 
 Before running this demo, you need:
 
-1. **Docker Model Runner** - Either through Docker Desktop or standalone installation
-2. **The SmolVLM model** - Specifically `ai/smolvlm:500M-Q8_0`
+1. **llmman**, installed as described in the [main README](../../README.md#installation)
+2. **The SmolVLM model** - Specifically `smolvlm:500M-Q8_0` (`docker.io/ai/smolvlm:500M-Q8_0`)
 
 ## Setup Instructions
 
-You have two options for setting up Docker Model Runner:
+1. **Pull the Model**
 
-### Option A: Using Docker Desktop (Easiest)
-
-This is the recommended approach for most users.
-
-1. **Enable Docker Model Runner**
-   - Open Docker Desktop settings
-   - Go to the **AI** tab
-   - Select **Enable Docker Model Runner**
-
-2. **Enable TCP Support and CORS**
-   - In the same settings page, select **Enable host-side TCP support**
-   - Set the **Port** to `12434` (default)
-   - In **CORS Allows Origins**, add `*` or the specific origin where you'll open the HTML file
-   
-   For detailed instructions, see the [Docker Model Runner documentation](https://docs.docker.com/ai/model-runner/get-started/#enable-docker-model-runner).
-
-3. **Pull the Model**
-   - Open Docker Desktop
-   - Go to the **Models** tab → **Docker Hub**
-   - Search for `ai/smolvlm:500M-Q8_0` and click **Pull**
-   
-   Or use the CLI:
    ```bash
-   docker model pull ai/smolvlm:500M-Q8_0
+   llmman pull smolvlm:500M-Q8_0
    ```
 
-### Option B: Using Standalone Docker Model Runner
+   `llmman pull` starts the llmman daemon if it is not running. To start it yourself, run `llmman serve --detach`. The daemon listens on `127.0.0.1:17434`.
 
-If you prefer not to use Docker Desktop, you can run Docker Model Runner directly:
+2. **Allow the page's origin (CORS)**
 
-1. **Install Docker Model Runner**
-   
-   Follow the installation instructions in the [main README](../../README.md) for your platform.
+   Browser pages on `localhost`, `127.0.0.1`, `0.0.0.0` and `[::1]` are always allowed. A `demo.html` opened straight from the file system is not one of those origins, so start the daemon with `LLMMAN_ORIGINS` set to the origin the page is served from, or `*`:
 
-2. **Pull the Model**
    ```bash
-   docker model pull ai/smolvlm:500M-Q8_0
+   LLMMAN_ORIGINS='*' llmman serve --detach
    ```
 
-> **Note:** TCP support is enabled by default on port `12434` when using Docker Engine.
+   `LLMMAN_ORIGINS` applies when a new daemon starts; one that is already running keeps its settings until it is restarted. Serving `demo.html` from a local web server (for example `python3 -m http.server`) on `localhost` avoids the setting.
 
 ## Running the Demo
 
@@ -69,8 +44,8 @@ If you prefer not to use Docker Desktop, you can run Docker Model Runner directl
    - Click "Allow" to grant permission
 
 3. **Configure the Demo**
-   - **Base API**: By default set to `http://127.0.0.1:12434/engines/llama.cpp`
-     - Change the port if you configured Docker Model Runner on a different port
+   - **Base API**: By default set to `http://127.0.0.1:17434`
+     - Change it if you set `LLMMAN_HOST` to a different address
    - **Instruction**: Enter what you want the model to analyze (default: "What do you see?")
      - Examples: "Describe the scene", "What objects can you see?", "What is the person doing?"
    - **Interval**: Choose how often to send requests to the model (default: 500ms)
@@ -85,7 +60,6 @@ If you prefer not to use Docker Desktop, you can run Docker Model Runner directl
 
 ## Learn More
 
-- [Community Slack Channel](https://app.slack.com/client/T0JK1PCN6/C09H9P5E57B)
-- [Docker Model Runner Documentation](https://docs.docker.com/ai/model-runner/)
+- [llmman documentation](https://github.com/llmmanorg/llmman/tree/main/docs)
 - [Original Demo by ngxson](https://github.com/ngxson/smolvlm-realtime-webcam)
 - [SmolVLM Model Information](https://huggingface.co/HuggingFaceTB/SmolVLM-Instruct)

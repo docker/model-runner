@@ -1,400 +1,179 @@
-# Docker Model Runner
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/docker-model-runner-logo-white.svg">
-  <img width="508" height="48" alt="Docker Model Runner" src="docs/assets/docker-model-runner-logo-black.svg">
-</picture>
+# llmman
 
-Docker Model Runner (DMR) makes it easy to manage, run, and deploy AI models using Docker. Designed for developers, Docker Model Runner streamlines the process of pulling, running, and serving large language models (LLMs) and other AI models directly from Docker Hub or any OCI-compliant registry.
-
-## Overview
-
-This package supports the Docker Model Runner in Docker Desktop, Docker Engine, and as the standalone `dmr` binary (no Docker installation required — see [Standalone (dmr)](#standalone-dmr) below).
-
-### Installation
-
-### Docker Desktop (macOS and Windows)
-
-For macOS and Windows, install Docker Desktop:
-
-https://docs.docker.com/desktop/
-
-Docker Model Runner is included in Docker Desktop.
-
-### Docker Engine (Linux)
-
-For Linux, install Docker Engine from the official Docker repository:
-
-```bash
-curl -fsSL https://get.docker.com | sudo bash
-sudo usermod -aG docker $USER # give user permission to access docker daemon, relogin to take effect
-```
-
-Docker Model Runner is included in Docker Engine when installed from Docker's official repositories.
-
-### Standalone (dmr)
-
-If you don't want to install Docker Desktop or Docker Engine at all, `dmr`
-is a single self-contained binary that bundles both the inference daemon and
-the full model management CLI (`run`, `ls`, `pull`, `rm`, `ps`, ...). It has
-no dependency on Docker Desktop or a running Docker Engine.
-
-```bash
-# macOS (arm64)
-brew install docker/tap/dmr
-
-# Windows (amd64)
-winget install Docker.dmr
-```
-
-Linux users can download a prebuilt archive from the
-[latest `dmr-v*` release](https://github.com/docker/model-runner/releases)
-or build it from source (see [`cmd/dmr`](./cmd/dmr)):
-
-```bash
-make build-dmr
-./dmr serve &      # start the daemon
-./dmr pull ai/gemma3
-./dmr run ai/gemma3 "Hello"
-```
-
-`dmr serve` listens on TCP port `12434` by default (see `dmr serve --help`
-for `--port`/`--socket`/`--models-path`), and the bundled CLI talks to it
-there automatically. Point any dmr command at a different daemon with
-`MODEL_RUNNER_HOST` (or `--host`), exactly as with `docker model`.
-
-### Verifying Your Installation
-
-To verify that Docker Model Runner is available:
-
-```bash
-# Check if the Docker CLI plugin is available
-docker model --help
-
-# Check Docker version
-docker version
-
-# Check Docker Model Runner version
-docker model version
-
-# Run a model to test the full setup
-docker model run ai/gemma3 "Hello"
-```
-
-If `docker model` is not available, see the troubleshooting section below.
-
-### Troubleshooting: Docker Installation Source
-
-If you encounter errors like `Package 'docker-model-plugin' has no installation candidate` or `docker model` command is not found:
-
-1. **Check your Docker installation source:**
-   ```bash
-   # Check Docker version
-   docker version
-
-   # Check Docker Model Runner version
-   docker model version
-   ```
-
-   Look for the source in the output. If it shows a package from your distro, you'll need to reinstall from Docker's official repositories.
-
-2. **Remove the distro version and install from Docker's official repository:**
-   ```bash
-   # Remove distro version (Ubuntu/Debian example)
-   sudo apt-get purge docker docker.io containerd runc
-
-   # Install from Docker's official repository
-   curl -fsSL https://get.docker.com | sudo bash
-
-   # Verify Docker Model Runner is available
-   docker model --help
-   ```
-
-3. **For NVIDIA DGX systems:** If Docker came pre-installed, verify it's from Docker's official repositories. If not, follow the reinstallation steps above.
-
-For more details refer to:
-
-https://docs.docker.com/ai/model-runner/get-started/
-
-### Prerequisites
-
-Before building from source, ensure you have the following installed:
-
-- **Go 1.25+** - Required for building both model-runner and model-cli
-- **Git** - For cloning repositories
-- **Make** - For using the provided Makefiles
-- **Docker** (optional) - For building and running containerized versions
-- **CGO dependencies** - Required for model-runner's GPU support:
-  - On macOS: Xcode Command Line Tools (`xcode-select --install`)
-  - On Linux: gcc/g++ and development headers
-  - On Windows: MinGW-w64 or Visual Studio Build Tools
-
-### Building the Complete Stack
-
-After cloning, a single `make` builds everything — the server, CLI plugin, and a `dmr` convenience wrapper:
-
-```bash
-make
-```
-
-`dmr` starts the server on a free port, waits for it to be ready, runs your CLI command, then shuts the server down:
-
-```bash
-./dmr run ai/smollm2 "Hello, how are you?"
-./dmr ls
-./dmr run qwen3:0.6B-Q4_0 tell me today's news
-```
-
-These components can also be built, run, and tested separately using the Makefile.
-
-### Testing the Complete Stack End-to-End
-
-> **Note:** We use port 13434 in these examples to avoid conflicts with Docker Desktop's built-in Model Runner, which typically runs on port 12434.
-
-#### Option 1: Manual two-terminal setup
-
-1. **Start model-runner in one terminal:**
-```bash
-MODEL_RUNNER_PORT=13434 ./model-runner
-```
-
-2. **Use model-cli in another terminal:**
-```bash
-# List available models
-MODEL_RUNNER_HOST=http://localhost:13434 ./cmd/cli/model-cli list
-
-# Pull and run a model
-MODEL_RUNNER_HOST=http://localhost:13434 ./cmd/cli/model-cli run ai/smollm2 "Hello, how are you?"
-```
-
-#### Option 2: Using Docker
-
-1. **Build and run model-runner in Docker:**
-```bash
-cd model-runner
-make docker-build
-make docker-run PORT=13434 MODELS_PATH=/path/to/models
-```
-
-2. **Connect with model-cli:**
-```bash
-cd cmd/cli
-MODEL_RUNNER_HOST=http://localhost:13434 ./model-cli list
-```
-
-### Additional Resources
-
-- [Model Runner Documentation](https://docs.docker.com/desktop/features/model-runner/)
-- [Model CLI README](./cmd/cli/README.md)
-- [Model Specification](https://github.com/docker/model-spec/blob/main/spec.md)
-- [Community Slack Channel](https://dockercommunity.slack.com/archives/C09H9P5E57B)
-
-## Using the Makefile
-
-This project includes a Makefile to simplify common development tasks. Docker targets require Docker Desktop >= 4.41.0.
-
-Run `make help` for a full list, but the key targets are:
-
-- `build` - Build the Go application
-- `build-cli` - Build the CLI (`docker-model` plugin)
-- `install-cli` - Build and install the CLI as a Docker plugin
-- `docs` - Generate CLI documentation
-- `run` - Run the application locally
-- `clean` - Clean build artifacts
-- `test` - Run tests
-- `validate-all` - **Run all CI validations locally** (lint, test, shellcheck, go mod tidy)
-- `lint` - Run Go linting with golangci-lint
-- `validate` - Run shellcheck validation on shell scripts
-- `integration-tests` - Run integration tests (requires Docker)
-- `docker-build` - Build the Docker image for current platform
-- `docker-run` - Run the application in a Docker container with TCP port access and mounted model storage
-- `help` - Show all available targets and configuration options
-
-### Running in Docker
-
-The application can be run in Docker with the following features enabled by default:
-- TCP port access (default port 8080)
-- Persistent model storage in a local `models` directory
+[llmman](https://github.com/llmmanorg/llmman) ([site](https://llmmanorg.github.io)) is a provider-agnostic CLI and daemon for running models. It pulls GGUF and safetensors models from OCI registries (Docker Hub, GHCR, quay, Harbor, self-hosted) or Hugging Face, serves them with the upstream inference engines unmodified, and exposes Ollama, OpenAI and Anthropic compatible APIs from one endpoint.
 
 ```sh
-# Run with default settings
-make docker-run
-
-# Customize port and model storage location
-make docker-run PORT=3000 MODELS_PATH=/path/to/your/models
+llmman run smollm2 "Hello, how are you?"   # pull a model and chat with it
+llmman serve                               # an Ollama/OpenAI/Anthropic-compatible endpoint
+llmman launch claude --model qwen3.8       # an agent on a local model
 ```
 
-This will:
-- Create a `models` directory in your current working directory (or use the specified path)
-- Mount this directory into the container
-- Start the service on port 8080 (or the specified port)
-- All models downloaded will be stored in the host's `models` directory and will persist between container runs
+Models are plain OCI artifacts, so the registry, mirroring, access control and signing infrastructure you already run for container images works for models too. The commands and settings below are documented in full in the [llmman documentation](https://github.com/llmmanorg/llmman/tree/main/docs).
 
-> NOTE: The [`.versions`](.versions) file is the single source of truth for all version variables (Go, vLLM, SGLang, llama-server, etc.).
+## Installation
 
-### llama.cpp integration
-
-The Docker image vendors the Linux `llama-server` binary from the official
-`ghcr.io/ggml-org/llama.cpp` container images. The build keeps the existing
-model-runner runtime layout by normalizing the upstream `/app/llama-server`
-binary and shared libraries into `/app/bin/com.docker.llama-server` and
-`/app/lib`.
-
-You can select the upstream build by setting `LLAMA_SERVER_VERSION` and
-`LLAMA_SERVER_VARIANT`:
+**Linux, macOS:**
 
 ```sh
-# Build with a specific llama.cpp server version
-make docker-build LLAMA_SERVER_VERSION=b8840
-
-# Specify all parameters
-make docker-build LLAMA_SERVER_VERSION=b8840 LLAMA_SERVER_VARIANT=cpu
+curl -fsSL https://llmmanorg.github.io/install.sh | sh
 ```
 
-Default values:
-- `LLAMA_SERVER_VERSION`: latest
-- `LLAMA_SERVER_VARIANT`: cpu
+On Linux the `llmman` binary needs glibc 2.28 or newer. `--runtime bin` needs more; on an older host use `--runtime docker` (see [Choosing a runtime](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#choosing-a-runtime)).
 
-Available variants:
-- `cpu`: Default Linux image, backed by the upstream Vulkan build
-- `cuda`: CUDA 13-accelerated version for NVIDIA GPUs
-- `rocm`: ROCm-accelerated version for AMD GPUs
+**Windows (PowerShell):**
 
-Supported `LLAMA_SERVER_VERSION` values:
-- `latest`
-- `bNNNN`
-
-The resolved upstream image tags are:
-- `cpu` -> `ghcr.io/ggml-org/llama.cpp:server-vulkan`
-- `cuda` -> `ghcr.io/ggml-org/llama.cpp:server-cuda13`
-- `rocm` -> `ghcr.io/ggml-org/llama.cpp:server-rocm`
-
-For direct `docker buildx build` usage, pass the fully resolved image through
-`LLAMA_UPSTREAM_IMAGE`:
-
-```sh
-docker buildx build \
-  --target final-llamacpp \
-  --build-arg LLAMA_UPSTREAM_IMAGE=ghcr.io/ggml-org/llama.cpp:server-vulkan-b8840 \
-  -t docker/model-runner:llama-b8840 .
+```powershell
+irm https://llmmanorg.github.io/install.ps1 | iex
 ```
 
-GPU variants still require a matching runtime base image. For example:
+**Homebrew:**
 
 ```sh
-# CUDA-backed Linux image
-make docker-build \
-  LLAMA_SERVER_VARIANT=cuda \
-  BASE_IMAGE=nvidia/cuda:13.0.2-runtime-ubuntu24.04
-
-# ROCm-backed Linux image
-make docker-build \
-  LLAMA_SERVER_VARIANT=rocm \
-  BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2.1-complete
+brew install llmmanorg/tap/llmman
 ```
 
-### vLLM integration
+**Scoop:**
 
-The Docker image also supports vLLM as an alternative inference backend.
-
-#### Building the vLLM variant
-
-To build a Docker image with vLLM support:
-
-```sh
-# Build with default settings (vLLM 0.19.1)
-make docker-build DOCKER_TARGET=final-vllm BASE_IMAGE=nvidia/cuda:13.0.2-runtime-ubuntu24.04 LLAMA_SERVER_VARIANT=cuda
-
-# Build for specific architecture
-docker buildx build \
-  --platform linux/amd64 \
-  --target final-vllm \
-  --build-arg BASE_IMAGE=nvidia/cuda:13.0.2-runtime-ubuntu24.04 \
-  --build-arg LLAMA_SERVER_VARIANT=cuda \
-  --build-arg VLLM_VERSION=0.19.1 \
-  -t docker/model-runner:vllm .
+```powershell
+scoop bucket add llmman https://github.com/llmmanorg/scoop-bucket
+scoop install llmman
 ```
 
-#### Build Arguments
+**Desktop app** (a tray icon that opens the web UI and keeps `llmman serve` running; it includes `llmman`):
 
-The vLLM variant supports the following build arguments:
+- Linux: `brew install llmmanorg/tap/llmman-desktop`
+- macOS (Apple Silicon): `brew install --cask llmmanorg/tap/llmman-desktop`
+- Windows: install [llmman-desktop.msixbundle](https://github.com/llmmanorg/llmman/releases/latest/download/llmman-desktop.msixbundle)
 
-- **VLLM_VERSION**: The vLLM version to install (default: `0.19.1`)
-- **VLLM_CUDA_VERSION**: The CUDA version suffix for the wheel (default: `cu130`)
-- **VLLM_PYTHON_TAG**: The Python compatibility tag (default: `cp38-abi3`, compatible with Python 3.8+)
-
-#### Multi-Architecture Support
-
-The vLLM variant supports both x86_64 (amd64) and aarch64 (arm64) architectures. The build process automatically selects the appropriate prebuilt wheel:
-
-- **linux/amd64**: Uses `manylinux1_x86_64` wheels
-- **linux/arm64**: Uses `manylinux2014_aarch64` wheels
-
-To build for multiple architectures:
+**Cargo:**
 
 ```sh
-docker buildx build \
-  --platform linux/amd64,linux/arm64 \
-  --target final-vllm \
-  --build-arg BASE_IMAGE=nvidia/cuda:13.0.2-runtime-ubuntu24.04 \
-  --build-arg LLAMA_SERVER_VARIANT=cuda \
-  -t docker/model-runner:vllm .
+cargo binstall llmman   # prebuilt binary
+cargo install llmman    # build from source; needs Go 1.27.3+ (and LLVM on Windows) as well as Rust
 ```
 
-#### Updating to a New vLLM Version
-
-To update to a new vLLM version:
+**Container** (llmman in the llama.cpp server image, see [In a container](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#in-a-container)):
 
 ```sh
-docker buildx build \
-  --target final-vllm \
-  --build-arg VLLM_VERSION=0.19.1 \
-  -t docker/model-runner:vllm-0.17.0 .
+docker run -p 127.0.0.1:17434:17434 -e LLMMAN_API_KEYS=<key> -v llmman:/root/.local/share/llmman --entrypoint llmman ai/llmman serve
 ```
 
-The vLLM wheels are sourced from the official vLLM GitHub Releases at `https://github.com/vllm-project/vllm/releases`, which provides prebuilt wheels for each release version.
+**Android:** `llmman-aarch64-linux-android.apk` from the [latest release](https://github.com/llmmanorg/llmman/releases/latest); see [docs/android.md](https://github.com/llmmanorg/llmman/blob/main/docs/android.md).
 
-## API Examples
+An upgrade leaves a running daemon alone: it keeps its build until it is restarted, and the CLI works with any version.
 
-The Model Runner exposes a REST API that can be accessed via TCP port. You can interact with it using curl commands.
-
-### Using the API
-
-When running with `docker-run`, you can use regular HTTP requests:
+### Verifying your installation
 
 ```sh
-# List all available models
-curl http://localhost:8080/models
+# The installed version
+llmman --version
 
-# Create a new model
-curl http://localhost:8080/models/create -X POST -d '{"from": "ai/smollm2"}'
+# Pull a model, load it and chat with it: tests the whole setup
+llmman run smollm2 "Hello"
 
-# Get information about a specific model
-curl http://localhost:8080/models/ai/smollm2
+# See what is loaded and what is stored
+llmman ps
+llmman list
+```
 
-# Chat with a model
-curl http://localhost:8080/engines/llama.cpp/v1/chat/completions -X POST -d '{
-  "model": "ai/smollm2",
-  "messages": [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user", "content": "Hello, how are you?"}
-  ]
+`llmman run`, `pull`, `list` and the other client commands start a local `llmman serve` when nothing answers at `LLMMAN_HOST`. Set `LLMMAN_NO_AUTOSTART` to make them fail instead, for a daemon someone else manages.
+
+### Troubleshooting
+
+- **The first request is slow or the daemon is not up yet.** `llmman serve` fetches the engine it needs (a container image or the llama.cpp release) before it starts listening. Run `llmman serve --pull-only` once to do that fetch in the foreground with its progress, then start the daemon.
+- **A model fails to load.** When the daemon runs in the background its output goes to `serve.log` next to the store (`~/.local/share/llmman/serve.log` by default on Linux and macOS). `LLMMAN_DEBUG=1` adds the engine's full command line and what the GPU probe found.
+- **The wrong GPU backend is used.** `LLMMAN_LLM_LIBRARY` forces one of `cpu`, `cuda`, `cuda13`, `rocm`, `opencl`, `vulkan` or (macOS) `metal`, bypassing autodetection.
+- **`llama-server` does not start on an older Linux host.** Use `--runtime docker`, or `--runtime path` with a `llama-server` of your own. See [When llama-server does not start](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#when-llama-server-does-not-start), including the Windows Smart App Control case.
+- **A gated or private Hugging Face model fails to pull.** Run `llmman login hf.co`, or export `HF_TOKEN` before the daemon starts.
+- **A request gets `401`.** The daemon requires an API key when it has any configured, and must have one when it binds beyond loopback unless `LLMMAN_AUTH=off`. Send it as `Authorization: Bearer <key>` or `x-api-key: <key>`; the CLI reads it from `LLMMAN_API_KEY`.
+- **The port is taken.** `llmman serve` binds `127.0.0.1:17434`; `LLMMAN_HOST` changes it, and the CLI in the same environment follows.
+
+## Running models
+
+Models are referenced the way a container image is. A bare name such as `smollm2` or `gemma3` is a model in the `ai/` namespace on Docker Hub (or an alias from `llmman.conf`); `hf.co/owner/repo` is a Hugging Face repository; any other registry reference, such as `registry.example.com/org/model:tag`, is pulled from that registry.
+
+```sh
+llmman search gemma                        # Docker Hub and Hugging Face
+llmman pull gemma3                         # fetch a model into the local store
+llmman run gemma3                          # interactive chat
+llmman run gemma3 "Explain Docker in one sentence"
+llmman list                                # locally stored models
+llmman ps                                  # models currently loaded
+llmman show gemma3                         # architecture, parameters, license, template
+llmman stop gemma3                         # unload a loaded model
+llmman rm gemma3                           # remove it from the store
+```
+
+Models load on demand, each in its own engine process, and unload after five idle minutes (`LLMMAN_KEEP_ALIVE`, or `llmman run --keepalive`).
+
+### Packaging and moving models
+
+```sh
+llmman build -t registry.example.com/org/mymodel:latest ./model-dir   # package files as an OCI image
+llmman push registry.example.com/org/mymodel:latest                   # push it
+llmman cp registry.example.com/org/mymodel:latest registry.example.com/org/mymodel:v1   # copy a local image to a new reference
+llmman transfer hf.co/unsloth/Qwen3.5-0.8B-GGUF docker.io/owner/model:latest
+```
+
+`transfer` copies from any source `pull` understands straight into a registry, without a copy landing in the local store. `push` and `transfer` take `--sign-key` to publish a cosign-format signature, and `llmman verify` plus the `[verify]` trust policy check what you pull; see [docs/verification.md](https://github.com/llmmanorg/llmman/blob/main/docs/verification.md).
+
+## Serving an API
+
+```sh
+llmman serve            # in the foreground
+llmman serve --detach   # start in the background if needed, return once it is listening
+```
+
+One endpoint on `127.0.0.1:17434` speaks all three wire formats:
+
+| API | Endpoints |
+|-----|-----------|
+| Ollama | `/api/chat`, `/api/generate`, `/api/embed`, `/api/tags`, `/api/ps`, `/api/pull`, ... |
+| OpenAI | `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/models`, `/v1/responses`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`, `/v1/videos` |
+| Anthropic | `/v1/messages` |
+
+The full endpoint list is in [docs/api.md](https://github.com/llmmanorg/llmman/blob/main/docs/api.md). Any existing client works unchanged:
+
+```sh
+# OpenAI-compatible chat completion
+curl http://127.0.0.1:17434/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "smollm2",
+    "messages": [
+      {"role": "system", "content": "You are a helpful assistant."},
+      {"role": "user", "content": "Hello, how are you?"}
+    ]
+  }'
+
+# Ollama-compatible chat
+curl http://127.0.0.1:17434/api/chat -d '{
+  "model": "smollm2",
+  "messages": [{"role": "user", "content": "Hello, how are you?"}],
+  "stream": false
 }'
 
-# Delete a model
-curl http://localhost:8080/models/ai/smollm2 -X DELETE
+# List the models in the store
+curl http://127.0.0.1:17434/api/tags
 
-# Get metrics
-curl http://localhost:8080/metrics
+# Pull a model
+curl http://127.0.0.1:17434/api/pull -d '{"model": "smollm2"}'
+
+# Remove a model
+curl -X DELETE http://127.0.0.1:17434/api/delete -d '{"model": "smollm2"}'
+
+# An Ollama client
+OLLAMA_HOST=127.0.0.1:17434 ollama run unsloth/Qwen3.5-0.8B-GGUF
 ```
 
-The response will contain the model's reply:
+The OpenAI response is the usual `chat.completion` object:
 
 ```json
 {
   "id": "chat-12345",
   "object": "chat.completion",
   "created": 1682456789,
-  "model": "ai/smollm2",
+  "model": "smollm2",
   "choices": [
     {
       "index": 0,
@@ -413,92 +192,120 @@ The response will contain the model's reply:
 }
 ```
 
-### Features
+From an OpenAI client library, set the base URL to `http://127.0.0.1:17434/v1`; no API key is needed on a loopback daemon.
 
-- **Automatic GPU Detection**: Automatically configures NVIDIA GPU support if available
-- **Persistent Caching**: Models are cached in `~/.cache/nim` (or `$LOCAL_NIM_CACHE` if set)
-- **Interactive Chat**: Supports both single prompt and interactive chat modes
-- **Container Reuse**: Existing NIM containers are reused across runs
+`http://127.0.0.1:17434/` in a browser is llmman's web UI: chat with any local or hosted model, search and pull models, generate images, video and audio, and open a terminal ([docs/webui.md](https://github.com/llmmanorg/llmman/blob/main/docs/webui.md)).
 
-### Example Usage
+### Authentication, TLS and multiple machines
 
-**Single prompt:**
-```bash
-docker model run nvcr.io/nim/google/gemma-3-1b-it:latest "Explain quantum computing"
+A daemon the network can reach (`LLMMAN_HOST=0.0.0.0`) requires an API key on every request (`LLMMAN_API_KEYS`, or `auth.api_keys` in `llmman.conf`) unless `LLMMAN_AUTH=off`, and can terminate TLS itself with `LLMMAN_TLS_CERT` and `LLMMAN_TLS_KEY`. Several `llmman serve` daemons can also form an aggregation that looks like one endpoint; see [docs/aggregation.md](https://github.com/llmmanorg/llmman/blob/main/docs/aggregation.md).
+
+## Launching agents and apps
+
+`llmman launch` starts `serve` in the background if needed, preloads a local model, sets the environment the integration reads and execs it:
+
+```sh
+llmman launch                                   # list integrations and whether each is installed
+llmman launch claude --model qwen3.8
+llmman launch opencode --model qwen3.8
+llmman launch copilot --model qwen3.8 -- -p "Explain this repository"   # arguments after -- go to the integration
 ```
 
-**Interactive chat:**
-```bash
-docker model run nvcr.io/nim/google/gemma-3-1b-it:latest
-> Tell me a joke
-...
-> /bye
+The integrations include Claude Code, OpenCode, Codex, GitHub Copilot CLI, Factory Droid, Pi, OMP, Cline, Aider, Qwen Code, Gemini CLI, Grok Build, goose, Docker Agent, Mistral Vibe and OpenClaw. `--provider` points an integration at a hosted model instead, `--sandbox` runs it in a sandbox, and `--optimizer` makes the session cheaper; see the [llmman README](https://github.com/llmmanorg/llmman#launch-an-integration), [docs/providers.md](https://github.com/llmmanorg/llmman/blob/main/docs/providers.md) and [docs/sandbox.md](https://github.com/llmmanorg/llmman/blob/main/docs/sandbox.md).
+
+Apps that are not integrations, such as Open WebUI or AnythingLLM, use llmman as an OpenAI-compatible provider: give them the base URL `http://127.0.0.1:17434/v1`. An app in a container needs the daemon bound to an address it can reach (`LLMMAN_HOST`), which requires an API key unless `LLMMAN_AUTH=off`; see [Authentication, TLS and multiple machines](#authentication-tls-and-multiple-machines).
+
+## Engines and model types
+
+llmman does not ship an inference engine. `llmman serve` picks an existing one for the model format it finds and runs it unmodified ([docs/backends.md](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md)):
+
+| Models | Engine | Notes |
+|--------|--------|-------|
+| GGUF | [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`, at a pinned upstream release | As a container (`--runtime docker`, Linux), a downloaded prebuilt binary (`--runtime bin`) or the one on `PATH` (`--runtime path`). See [llama.cpp](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#llamacpp). |
+| GGUF (DeepSeek V4 Flash and the other GGUFs ds4 publishes) | [ds4](https://github.com/antirez/ds4) `ds4-server` | From `PATH`. See [ds4](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#ds4). |
+| safetensors | [vLLM](https://github.com/vllm-project/vllm) | The default for safetensors; also as a container image on Linux. See [vLLM](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#vllm). |
+| safetensors | [SGLang](https://github.com/sgl-project/sglang) | With `LLMMAN_SAFETENSORS_ENGINE=sglang`; also as a container image on Linux. See [SGLang](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#sglang). |
+| safetensors (macOS) | [mlx-lm](https://github.com/ml-explore/mlx-lm) | Preferred over vLLM on macOS and installed by `llmman serve`. See [MLX](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#mlx-macos). |
+| Diffusers-layout safetensors (a root `model_index.json`) | [vLLM-Omni](https://github.com/vllm-project/vllm-omni) (`vllm serve --omni`) | Image and video generation. See [vLLM-Omni](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#vllm-omni-diffusers-pipelines). |
+| Diffusion models: LTX-2, FLUX.2 [klein], Qwen-Image 2.1, Z-Image and Cosmos3 | llmman itself, on the ggml libraries of the llama.cpp release | Image, video and audio generation. For these models llmman is an alternative to serving them with stable-diffusion.cpp; its ggml image models for Z-Image and FLUX.2 draw their noise the way stable-diffusion.cpp's server does, so a seed gives the same image in both. See [FLUX.2 [klein]](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#flux2-klein), [Qwen-Image 2.1](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#qwen-image-21) and [Seeds](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#seeds). |
+| Speech-to-text models: Canary | llmman's own speech worker, on the ggml libraries of the llama.cpp release | Transcription on `/v1/audio/transcriptions` and a live transcription session on `/v1/realtime`. The worker computes on the CPU and, under a container runtime, runs the CPU llama.cpp image, so it needs no NVIDIA Container Toolkit. Audio is PCM16 mono 16 kHz. See [Choosing a runtime](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#choosing-a-runtime) and [docs/api.md](https://github.com/llmmanorg/llmman/blob/main/docs/api.md#openai-api-notes). |
+| Speech-to-text with audio-capable GGUF models, such as Voxtral Mini | llama.cpp `llama-server` | `/v1/audio/transcriptions` is a pass-through; the model needs audio support (an `--mmproj` projector, supplied when the model image carries one). `/v1/realtime` relays llama-server's live transcription (`&intent=transcription`). See [docs/api.md](https://github.com/llmmanorg/llmman/blob/main/docs/api.md#openai-api-notes). |
+| Text-to-speech models | llama.cpp `llama-server` | `/v1/audio/speech` and `/tts` for LFM3-Omni, LFM3-Audio, Soprano, Qwen3-TTS, Chatterbox, ZONOS3 and Drama 3. See [docs/api.md](https://github.com/llmmanorg/llmman/blob/main/docs/api.md#openai-api-notes). |
+
+Tool calling, vision, structured output, embeddings (GGUF embedding models, on `/api/embed` and `/v1/embeddings`), speech-to-text (`/v1/audio/transcriptions`) and the Responses API all work. Hosted models from any provider are reached with `--provider` through the same endpoint (the provider list comes from [models.dev](https://models.dev); see `llmman providers`).
+
+Engine settings are environment variables set before `llmman serve` starts:
+
+| Variable | Effect |
+|----------|--------|
+| `LLMMAN_RUNTIME` | Where the engine comes from: `auto`, `docker`, `podman`, `bin` or `path` (same as `serve --runtime`) |
+| `LLMMAN_CONTEXT_LENGTH` | Context size for llama-server, vLLM, SGLang and ds4 (default 262144 for llama-server, capped to the model's trained context) |
+| `LLMMAN_SAFETENSORS_ENGINE` | `vllm` or `sglang` |
+| `LLMMAN_GGUF_ENGINE` | `ds4` or `llama-server` |
+| `LLMMAN_LLAMA_ARGS`, `LLMMAN_VLLM_ARGS`, `LLMMAN_SGLANG_ARGS`, `LLMMAN_DS4_ARGS` | Extra arguments appended to the engine's command line |
+| `LLMMAN_KEEP_ALIVE` | How long an idle model stays loaded (default 5 minutes; `-1` never unloads) |
+| `LLMMAN_MAX_LOADED_MODELS` | Caps the models kept loaded at once |
+
+## Configuration
+
+Settings that need a file, such as short-name aliases, provider API keys, the signature trust policy, aggregation peers, registry mirrors and launch defaults, live in `~/.config/llmman/llmman.conf` (and `/etc/llmman/llmman.conf` system-wide). `llmman config` edits it the way `git config` edits `.gitconfig`:
+
+```sh
+llmman config set aliases.gemma4 docker.io/ai/gemma4
+llmman config list
 ```
 
-### Configuration
-
-- **NGC_API_KEY**: Set this environment variable to authenticate with NVIDIA's services
-- **LOCAL_NIM_CACHE**: Override the default cache location (default: `~/.cache/nim`)
-
-### Technical Details
-
-NIM containers:
-- Run on port 8000 (localhost only)
-- Use 16GB shared memory by default
-- Mount `~/.cache/nim` for model caching
-- Support NVIDIA GPU acceleration when available
+Models are stored as an OCI Image Layout under `~/.local/share/llmman/store`; `LLMMAN_MODELS` changes it. Every setting, with its default, is in [docs/configuration.md](https://github.com/llmmanorg/llmman/blob/main/docs/configuration.md).
 
 ## Metrics
 
-The Model Runner exposes [the metrics endpoint](https://github.com/ggml-org/llama.cpp/tree/master/tools/server#get-metrics-prometheus-compatible-metrics-exporter) of llama.cpp server at the `/metrics` endpoint. This allows you to monitor model performance, request statistics, and resource usage.
-
-### Accessing Metrics
+`llmman serve` exposes a Prometheus scrape endpoint at `/metrics` when started with `LLMMAN_METRICS=1`:
 
 ```sh
-# Get metrics in Prometheus format
-curl http://localhost:8080/metrics
+LLMMAN_METRICS=1 llmman serve
+curl http://127.0.0.1:17434/metrics
 ```
 
-### Configuration
+See [METRICS.md](./METRICS.md).
 
-- **Enable metrics (default)**: Metrics are enabled by default
-- **Disable metrics**: Set `DISABLE_METRICS=1` environment variable
-- **Monitoring integration**: Add the endpoint to your Prometheus configuration
+## Kubernetes and Docker Compose
 
-Check [METRICS.md](./METRICS.md) for more details.
+llmman ships a CSI driver, `llmman-csi`, that mounts a model artifact into a pod read-only, so vLLM, SGLang or llama.cpp can read it from a path, and example manifests that serve a mounted model with `llmman serve`. See [Kubernetes](charts/docker-model-runner/README.md). For Docker Compose, llmman has an example that runs `llmman serve` behind a Caddy gateway: [docs/compose.md](https://github.com/llmmanorg/llmman/blob/main/docs/compose.md).
 
-##  Kubernetes
+## Developing in this repository
 
-Experimental support for running in Kubernetes is available
-in the form of [a Helm chart and static YAML](charts/docker-model-runner/README.md).
+### Prerequisites
 
-If you are interested in a specific Kubernetes use-case, please start a
-discussion on the issue tracker.
+- **Go 1.25+**
+- **Git**
+- **Make**
+- **Docker** (optional), for the Docker targets
+- **CGO dependencies**, required for the server's GPU support:
+  - On macOS: Xcode Command Line Tools (`xcode-select --install`)
+  - On Linux: gcc/g++ and development headers
+  - On Windows: MinGW-w64 or Visual Studio Build Tools
 
-## dmrlet: Container Orchestrator for AI Inference
+### Using the Makefile
 
-dmrlet is a purpose-built container orchestrator for AI inference workloads. Unlike Kubernetes, it focuses exclusively on running stateless inference containers with zero configuration overhead. Multi-GPU mapping "just works" without YAML, device plugins, or node selectors.
+A single `make` builds the server, the CLI and the convenience wrapper. Run `make help` for the full list; the key targets are:
 
-### Building dmrlet
+- `build` - Build the Go application
+- `build-cli` - Build the CLI (`docker-model` plugin)
+- `install-cli` - Build and install the CLI as a Docker plugin
+- `docs` - Generate CLI documentation
+- `run` - Run the application locally
+- `clean` - Clean build artifacts
+- `test` - Run tests
+- `validate-all` - **Run all CI validations locally** (lint, test, shellcheck, go mod tidy)
+- `lint` - Run Go linting with golangci-lint
+- `validate` - Run shellcheck validation on shell scripts
+- `integration-tests` - Run integration tests (requires Docker)
+- `docker-build` - Build the Docker image for current platform
+- `docker-run` - Run the application in a Docker container with TCP port access and mounted model storage
+- `help` - Show all available targets and configuration options
 
-```bash
-# Build the dmrlet binary
-go build -o dmrlet ./cmd/dmrlet
-
-# Verify it works
-./dmrlet --help
-```
-
-### Usage
-
-**Serve a model:**
-```bash
-# Auto-detect backend and GPUs
-dmrlet serve gemma3
-```
+> NOTE: The [`.versions`](.versions) file is the single source of truth for all version variables (Go, vLLM, SGLang, llama-server, etc.).
 
 ## Community
 
-For general questions and discussion, please use [Docker Model Runner's Slack channel](https://dockercommunity.slack.com/archives/C09H9P5E57B).
-
-For discussions about issues/bugs and features, you can use GitHub Issues and Pull requests.
+For discussions about llmman, use [GitHub Issues](https://github.com/llmmanorg/llmman/issues) and pull requests on the [llmman repository](https://github.com/llmmanorg/llmman). For issues and pull requests about the code in this repository, use this repository's issue tracker.

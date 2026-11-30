@@ -4,45 +4,40 @@ This demo application allows you to extract structured data from PDF documents u
 
 ## Features
 
-- 📄 Upload and process PDF files
-- 📋 Define custom JSON schemas for data extraction
-- 🎯 Pre-built schema examples (Invoice, Receipt, Form)
-- 📊 View extracted data with token usage statistics
-- ⚙️ Configurable temperature and model selection
+- Upload and process PDF files
+- Define custom JSON schemas for data extraction
+- Pre-built schema examples (Invoice, Receipt, Form)
+- View extracted data with token usage statistics
+- Configurable temperature and model selection
 
 ## Prerequisites
 
 Before running this demo, you need:
 
 1. **Node.js** (version 18 or higher)
-2. **Docker Model Runner**
+2. **llmman**, serving on `http://127.0.0.1:17434`
 3. **A suitable AI model** for text extraction
 
 ## Setup Instructions
 
-### 1. Enable Docker Model Runner
+### 1. Install llmman and start the daemon
 
-**Using Docker Desktop:**
-- Open Docker Desktop settings
-- Go to the **AI** tab
-- Select **Enable Docker Model Runner**
-- Enable **host-side TCP support** on port `12434` (default)
+Install llmman as described in the [main README](../../README.md#installation). The daemon listens on `127.0.0.1:17434` by default and speaks the OpenAI API under `/v1`. `llmman pull` and `llmman run` start it when it is not running; to start it yourself:
 
-For detailed instructions, see the [Docker Model Runner documentation](https://docs.docker.com/ai/model-runner/get-started/#enable-docker-model-runner).
+```bash
+llmman serve --detach
+```
 
-**Using Standalone Docker Engine:**
-TCP support is enabled by default on port `12434`.
-
-#### 2. Pull a Suitable Model
+### 2. Pull a Suitable Model
 
 You'll need a model capable of understanding and extracting text. Recommended models:
 
 ```bash
 # Pull a general-purpose model
-docker model pull ai/gemma3
+llmman pull gemma3
 ```
 
-To see available models, visit [Docker Hub - AI Models](https://hub.docker.com/r/ai).
+To search for models, run `llmman search <query>`, or visit [Docker Hub - AI Models](https://hub.docker.com/r/ai).
 
 ## Installation
 
@@ -71,7 +66,7 @@ To see available models, visit [Docker Hub - AI Models](https://hub.docker.com/r
 ### Basic Workflow
 
 1. **Configure API Settings**
-   - **Base API URL**: Set to `http://127.0.0.1:12434/engines/v1` for Docker Model Runner
+   - **Base API URL**: Set to `http://127.0.0.1:17434/v1` for llmman
    - **Model**: Select from available models
 
 2. **Define Your Schema**

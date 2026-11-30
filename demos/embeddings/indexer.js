@@ -6,8 +6,8 @@ const ignore = require('ignore');
 // Configuration
 const CONFIG = {
   projectRoot: path.resolve(__dirname, '../..'),
-  embeddingsAPI: 'http://localhost:12434/engines/llama.cpp/v1/embeddings',
-  model: 'ai/qwen3-embedding:0.6B-F16',
+  embeddingsAPI: 'http://localhost:17434/v1/embeddings',
+  model: 'qwen3-embedding:0.6B-F16',
   maxChunkSize: 300, // Max tokens per chunk
   outputFile: path.join(__dirname, 'embeddings-index.json'),
   batchSize: 5, // Process N files at a time to avoid overwhelming API

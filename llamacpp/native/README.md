@@ -2,6 +2,8 @@
 
 This project builds the upstream llama.cpp server (`llama-server`) directly from the llama.cpp submodule and renames it to `com.docker.llama-server`.
 
+[llmman](https://github.com/llmmanorg/llmman) runs upstream llama.cpp unmodified, as a container image, a downloaded prebuilt `llama-server` or the one on `PATH`, at a pinned release its CI tested. See its [llama.cpp backend documentation](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md#llamacpp).
+
 ## Building
 
     cmake -B build

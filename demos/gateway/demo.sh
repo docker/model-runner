@@ -5,13 +5,13 @@
 # Commands are "typed" character-by-character to look live.
 #
 # Prerequisites:
-#   - Docker Model Runner running        (docker model ps)
+#   - llmman serving on :17434           (llmman serve --detach; llmman ps)
 #   - model-cli binary built             (cargo build --release in model-cli/)
 #   - Models pulled:
-#       docker model pull ai/smollm2
-#       docker model pull ai/gemma3
-#       docker model pull ai/qwen3:0.6B-Q4_0
-#       docker model pull ai/nomic-embed-text-v1.5
+#       llmman pull smollm2
+#       llmman pull gemma3
+#       llmman pull qwen3:0.6B-Q4_0
+#       llmman pull nomic-embed-text-v1.5
 #   - pip install openai                 (for the SDK step)
 
 set -euo pipefail
@@ -182,7 +182,7 @@ cat "${SCRIPT_DIR}/config-basic.yaml"
 pause_comment "Press Enter to start the gateway"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# STEP 2 — start the gateway (shown as docker model gateway)
+# STEP 2 — start the gateway (shown as model-cli gateway)
 # ─────────────────────────────────────────────────────────────────────────────
 
 section "Step 2 — Start the gateway"
@@ -191,10 +191,10 @@ section "Step 2 — Start the gateway"
 echo
 printf '%s# Starts an OpenAI-compatible proxy on :4000%s\n' "$dim" "$reset"
 printf '%s%s$%s ' "$bold" "$green" "$reset"
-typewrite "docker model gateway --config demos/gateway/config-basic.yaml" 0.035
+typewrite "model-cli gateway --config demos/gateway/config-basic.yaml" 0.035
 printf '%s ▌%s' "$dim" "$reset"
 read -r -s _
-printf '\r%s%s$%s %sdocker model gateway --config demos/gateway/config-basic.yaml%s\n' "$bold" "$green" "$reset" "$white" "$reset"
+printf '\r%s%s$%s %smodel-cli gateway --config demos/gateway/config-basic.yaml%s\n' "$bold" "$green" "$reset" "$white" "$reset"
 
 # Actually launch
 launch_gateway "${SCRIPT_DIR}/config-basic.yaml"
@@ -260,7 +260,7 @@ typewrite "curl -s http://localhost:${GATEWAY_PORT}/v1/chat/completions \\" 0.03
 printf "\n"
 typewrite "  -H 'Authorization: Bearer ${API_KEY}' \\" 0.03
 printf "\n"
-typewrite "  -d '{\"model\":\"smollm2\",\"messages\":[{\"role\":\"user\",\"content\":\"What is Docker Model Runner?\"}],\"max_tokens\":80}'" 0.03
+typewrite "  -d '{\"model\":\"smollm2\",\"messages\":[{\"role\":\"user\",\"content\":\"What is llmman?\"}],\"max_tokens\":80}'" 0.03
 printf '%s ▌%s' "$dim" "$reset"
 read -r -s _
 printf '\r%s%s$%s %scurl -s .../v1/chat/completions -H '"'"'Authorization: Bearer %s'"'"' -d '"'"'{...}'"'"'%s\n\n' "$bold" "$green" "$reset" "$white" "$API_KEY" "$reset"
@@ -272,7 +272,7 @@ curl -sf -X POST "${GATEWAY_URL}/v1/chat/completions" \
        "model": "smollm2",
        "messages": [
          {"role": "system", "content": "You are a helpful assistant. Be very brief."},
-         {"role": "user",   "content": "What is Docker Model Runner? One sentence."}
+         {"role": "user",   "content": "What is llmman? One sentence."}
        ],
        "max_tokens": 80
      }' | pretty_json
@@ -332,10 +332,10 @@ cat "${SCRIPT_DIR}/config-advanced.yaml"
 echo
 
 printf '%s%s$%s ' "$bold" "$green" "$reset"
-typewrite "docker model gateway --config demos/gateway/config-advanced.yaml" 0.035
+typewrite "model-cli gateway --config demos/gateway/config-advanced.yaml" 0.035
 printf '%s ▌%s' "$dim" "$reset"
 read -r -s _
-printf '\r%s%s$%s %sdocker model gateway --config demos/gateway/config-advanced.yaml%s\n' "$bold" "$green" "$reset" "$white" "$reset"
+printf '\r%s%s$%s %smodel-cli gateway --config demos/gateway/config-advanced.yaml%s\n' "$bold" "$green" "$reset" "$white" "$reset"
 
 stop_gateway
 launch_gateway "${SCRIPT_DIR}/config-advanced.yaml"
@@ -491,4 +491,4 @@ info "Round-robin load balancing across multiple backends"
 info "Automatic fallback chain when a backend fails"
 info "Drop-in OpenAI Python SDK compatibility"
 echo
-ok "docker model gateway demo finished"
+ok "model-cli gateway demo finished"

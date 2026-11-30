@@ -14,6 +14,10 @@ Model Distribution is a Go library that allows you to package, push, pull, and m
 - Model metadata management
 - Support for both GGUF and Safetensors model formats
 
+## Running packaged models
+
+[llmman](https://github.com/llmmanorg/llmman) pulls models from the same OCI registries and serves them (`llmman pull`, `llmman run`, `llmman serve`). It runs GGUF models with llama.cpp (or ds4) and Safetensors models with vLLM, SGLang or MLX, using the upstream engines unmodified, and runs Canary speech-to-text models in its own worker; see its [backends documentation](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md).
+
 ## Usage
 
 ```go

@@ -1,70 +1,63 @@
-# Docker Model CLI
+# llmman Command Line
 
-A powerful command-line interface for managing, running, packaging, and deploying AI/ML models using Docker. This CLI lets you install and control the Docker Model Runner, interact with models, manage model artifacts, and integrate with OpenAI and other backends—all from your terminal.
+The `llmman` command line pulls, runs, packages and serves AI models, and launches agents against them. It talks to a local `llmman serve` daemon and starts one when nothing answers at `LLMMAN_HOST`. `llmman --help` and `llmman <command> --help` are the authoritative reference; the one-line summary of every command is in llmman's [docs/commands.md](https://github.com/llmmanorg/llmman/blob/main/docs/commands.md). Install instructions are in the [top-level README](../../README.md#installation).
 
 ## Features
-- **Install Model Runner**: Easily set up the Docker Model Runner for local or cloud environments with GPU support.
-- **Run Models**: Execute models with prompts or in interactive chat mode, supporting multiline input and OpenAI-style backends.
-- **List Models**: View all models available locally or via OpenAI, with options for JSON and quiet output.
-- **Package Models**: Convert GGUF files into Docker model OCI artifacts and push them to registries, including license and context size options.
-- **Configure Models**: Set runtime flags and context sizes for models.
-- **Logs & Status**: Stream logs and check the status of the Model Runner and individual models.
-- **Tag, Pull, Push, Remove, Unload**: Full lifecycle management for model artifacts.
-- **Compose & Desktop Integration**: Advanced orchestration and desktop support for model backends.
-
-## Building
-1. **Clone the repo:**
-   ```bash
-   git clone https://github.com/docker/model-cli.git
-   cd model-cli
-   ```
-2. **Build the CLI:**
-   ```bash
-   make build
-   ```
-3. **Install Model Runner:**
-   ```bash
-   ./model-cli install-runner
-   ```
-   Use `--gpu cuda` for GPU support, or `--gpu auto` for automatic detection.
+- **Serve**: `llmman serve` starts an Ollama, OpenAI and Anthropic compatible endpoint on `127.0.0.1:17434`, with models loaded on demand by the upstream engine for their format (llama.cpp, ds4, vLLM, SGLang, MLX, vLLM-Omni, or llmman's own ggml diffusion code and Canary speech-to-text worker). Besides chat and embeddings, the endpoint serves speech-to-text on `/v1/audio/transcriptions` and `/v1/realtime`. GPU support is detected automatically; see [docs/backends.md](https://github.com/llmmanorg/llmman/blob/main/docs/backends.md).
+- **Run Models**: Execute models with a prompt or in interactive chat mode, supporting multiline input (`"""`). The same command works against a hosted provider with `--provider`.
+- **List Models**: View the models stored locally, or a hosted provider's models with `llmman list --provider`, with a Go-template `--format` for scripting.
+- **Package Models**: Package model files, such as GGUF files, into a local OCI image with `llmman build`, then `llmman push` it to any OCI registry, optionally signed. `--label` adds labels to the image config.
+- **Configure Models**: Set context size, keep-alive, engine arguments and other daemon settings through environment variables and `llmman.conf` (`llmman config`).
+- **Logs & Status**: `llmman ps` lists the loaded models, `llmman log` shows the prompts the daemon has seen, and `llmman usage` shows tokens and cost.
+- **Copy, Pull, Push, Remove, Unload, Transfer**: Full lifecycle management for model artifacts. `llmman transfer` copies directly from one location to another, for example from Hugging Face into a registry, without a copy in the local store.
+- **Launch Agents**: `llmman launch` points Claude Code, OpenCode, Codex and other integrations at a local or hosted model.
 
 ## Usage
-Run `./model-cli --help` to see all commands and options.
+Run `llmman --help` to see all commands and options.
 
 ### Common Commands
-- `model-cli install-runner` — Install the Docker Model Runner
-- `model-cli start-runner` — Start the Docker Model Runner
-- `model-cli stop-runner` — Stop the Docker Model Runner
-- `model-cli restart-runner` — Restart the Docker Model Runner
-- `model-cli run MODEL [PROMPT]` — Run a model with a prompt or enter chat mode
-- `model-cli list` — List available models
-- `model-cli package --gguf <path> --push <target>` — Package and push a model
-- `model-cli logs` — View logs
-- `model-cli status` — Check runner status
-- `model-cli configure MODEL [flags]` — Configure model runtime
-- `model-cli unload MODEL` — Unload a model
-- `model-cli tag SOURCE TARGET` — Tag a model
-- `model-cli pull MODEL` — Pull a model
-- `model-cli push MODEL` — Push a model
-- `model-cli rm MODEL` — Remove a model
+- `llmman serve` — Start the inference server (`--detach` returns once it is listening, `--runtime` picks where the engine comes from)
+- `llmman run MODEL [PROMPT]` — Run a model with a prompt or enter chat mode
+- `llmman list` — List the models in the local store
+- `llmman ps` — List the models currently loaded
+- `llmman stop MODEL` — Unload a model
+- `llmman pull REFERENCE` — Pull a model from a registry or Hugging Face
+- `llmman search QUERY` — Search Docker Hub and Hugging Face
+- `llmman show MODEL` — Show a model's architecture, parameters, license and template
+- `llmman build -t REFERENCE [DIR]` — Package the files in a directory into a local OCI image
+- `llmman push REFERENCE` — Push a local image to a registry
+- `llmman cp SOURCE DESTINATION` — Copy a local image to a new reference
+- `llmman rm REFERENCE...` — Remove local images
+- `llmman transfer SOURCE DESTINATION` — Transfer an image directly from one location to another
+- `llmman verify REFERENCE` — Check a registry model's signatures against trusted public keys
+- `llmman login` / `llmman logout` — Log in to or out of a container registry, Hugging Face, or (`--provider`) a hosted provider
+- `llmman config` — Read and write `llmman.conf` settings
+- `llmman log` — Show the prompts the daemon has seen
+- `llmman usage` — Show the tokens and cost of what the daemon has served
+- `llmman providers` — List the hosted providers `--provider` can route to
+- `llmman launch [INTEGRATION]` — Launch an integration, or list the available ones
 
 ## Example: Interactive Chat
 ```bash
-./model-cli run llama.cpp "What is the capital of France?"
+llmman run gemma3 "What is the capital of France?"
 ```
 Or enter chat mode:
 ```bash
-./model-cli run llama.cpp
+llmman run gemma3
 > """
 Tell me a joke.
 """
 ```
+`/bye` leaves chat mode.
 
 ## Advanced
 - **Packaging:**
-  Add licenses and set context size when packaging models for distribution.
+  `llmman build` stores each file of the directory as a layer of an OCI image (`--raw` stores each file without a tar wrapper, so the layer digest is the file's SHA-256), and `--label KEY=VALUE` embeds labels in the image config. `llmman push --sign-key` publishes a cosign-format signature beside the image.
+- **Environment:**
+  `LLMMAN_HOST` is where the daemon listens and where every client connects. `LLMMAN_API_KEY` is the key the CLI presents to a daemon that requires one. See [docs/configuration.md](https://github.com/llmmanorg/llmman/blob/main/docs/configuration.md) for every setting.
 
 ## Development
+The Go sources in this directory build the `docker model` CLI plugin and have their own tests and generated reference documentation:
 - **Run unit tests:**
   ```bash
   make unit-tests
@@ -76,4 +69,3 @@ Tell me a joke.
 
 ## License
 [Apache 2.0](LICENSE)
-

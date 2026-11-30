@@ -113,7 +113,7 @@
 <div class="io-areas">
     <div>
         <label for="baseURL">Base API:</label><br>
-        <input id="baseURL" name="baseURL" value="http://127.0.0.1:12434/engines/llama.cpp" style="width: 20em;">
+        <input id="baseURL" name="baseURL" value="http://127.0.0.1:17434" style="width: 20em;">
     </div>
     <div>
         <label for="modelSelect">Model:</label><br>
@@ -164,12 +164,14 @@
     let isProcessing = false;
     let isWaitingForResponse = false;
 
-    const RECOMMENDED_MODEL = 'ai/smolvlm:500M-Q8_0';
+    const RECOMMENDED_MODEL = 'smolvlm:500M-Q8_0';
+    // llmman lists a model under its full reference, e.g. docker.io/ai/smolvlm:500M-Q8_0
+    const RECOMMENDED_MODEL_ID = 'docker.io/ai/' + RECOMMENDED_MODEL;
 
     // Fetch available models from the API
     async function fetchModels() {
         // Base info message - always shown in modelInfo
-        modelInfo.innerHTML = `ℹ️ To pull a model, run: <code>docker model pull &lt;model-name&gt;</code><br>Find more models at: <a href="https://hub.docker.com/r/ai" target="_blank">https://hub.docker.com/r/ai</a>`;
+        modelInfo.innerHTML = `ℹ️ To pull a model, run: <code>llmman pull &lt;model-name&gt;</code><br>Find more models at: <a href="https://hub.docker.com/r/ai" target="_blank">https://hub.docker.com/r/ai</a>`;
         
         try {
             const response = await fetch(`${baseURL.value}/v1/models`);
@@ -184,7 +186,7 @@
             
             if (models.length === 0) {
                 modelSelect.innerHTML = '<option value="">No models available</option>';
-                modelWarning.innerHTML = `⚠️ No models found. Please ensure the model runner is active and models are loaded.`;
+                modelWarning.innerHTML = `⚠️ No models found. Please ensure llmman is serving and a model is pulled.`;
                 modelWarning.classList.add('show');
                 return;
             }
@@ -198,10 +200,10 @@
             });
             
             // Check if the recommended model exists
-            const recommendedModelExists = models.includes(RECOMMENDED_MODEL);
+            const recommendedModelExists = models.includes(RECOMMENDED_MODEL_ID);
             
             if (recommendedModelExists) {
-                modelSelect.value = RECOMMENDED_MODEL;
+                modelSelect.value = RECOMMENDED_MODEL_ID;
                 // Hide warning - everything is good
                 modelWarning.classList.remove('show');
             } else {

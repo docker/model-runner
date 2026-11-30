@@ -1,23 +1,23 @@
 # model-cli gateway demo
 
 Demonstrates the `model-cli gateway` command — a lightweight,
-OpenAI-compatible LLM proxy that sits in front of Docker Model Runner
+OpenAI-compatible LLM proxy that sits in front of llmman
 (and other providers) and adds routing, load balancing, retries,
 fallbacks, and auth.
 
 ## Prerequisites
 
-1. Docker Desktop with Model Runner enabled
+1. llmman installed (see the [main README](../../README.md#installation)) and serving on `http://localhost:17434` (`llmman serve --detach`); the `llmman` provider in `model-cli` sends requests to `http://localhost:17434/v1`
 2. The `model-cli` binary built:
    ```bash
    cd model-cli && cargo build --release
    ```
 3. Models pulled:
    ```bash
-   docker model pull ai/smollm2
-   docker model pull ai/gemma3
-   docker model pull ai/qwen3:0.6B-Q4_0
-   docker model pull ai/nomic-embed-text-v1.5
+   llmman pull smollm2
+   llmman pull gemma3
+   llmman pull qwen3:0.6B-Q4_0
+   llmman pull nomic-embed-text-v1.5
    ```
 4. Python `openai` package (for step 11):
    ```bash
@@ -61,19 +61,19 @@ every feature, then shuts the gateway down on exit.
 
 ```yaml
 model_list:
-  # Alias the client uses       Provider / actual model on DMR
+  # Alias the client uses       Provider / actual model on llmman
   - model_name: fast-model
     params:
-      model: docker_model_runner/ai/smollm2
+      model: llmman/smollm2
 
   # Second entry with same alias → round-robin load balancing
   - model_name: fast-model
     params:
-      model: docker_model_runner/ai/qwen3:0.6B-Q4_0
+      model: llmman/qwen3:0.6B-Q4_0
 
   - model_name: big-model
     params:
-      model: docker_model_runner/ai/gemma3
+      model: llmman/gemma3
 
 general_settings:
   master_key: demo-secret   # Bearer token required on all requests
@@ -81,6 +81,8 @@ general_settings:
   fallbacks:
     - fast-model: [big-model]   # automatic fallback chain
 ```
+
+For an llmman daemon on another host, set `api_base` under `params` (for example `http://llmman.example:17434/v1`). When the daemon requires API keys, set `api_key` there, or export `LLMMAN_API_KEY` for the gateway process.
 
 ## Manual curl examples
 

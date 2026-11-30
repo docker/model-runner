@@ -3,8 +3,8 @@ const path = require('path');
 
 // Configuration
 const CONFIG = {
-  embeddingsAPI: 'http://localhost:12434/engines/llama.cpp/v1/embeddings',
-  model: 'ai/qwen3-embedding:0.6B-F16',
+  embeddingsAPI: 'http://localhost:17434/v1/embeddings',
+  model: 'qwen3-embedding:0.6B-F16',
   indexFile: path.join(__dirname, 'embeddings-index.json'),
   defaultTopK: 10,
   similarityThreshold: 0.5,

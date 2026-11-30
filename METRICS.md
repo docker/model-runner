@@ -1,84 +1,72 @@
-# Aggregated Metrics Endpoint
+# Prometheus Metrics Endpoint
 
-The model-runner now exposes an aggregated `/metrics` endpoint that collects and labels metrics from all active llama.cpp runners.
+`llmman serve` can expose a Prometheus scrape target at `/metrics`. The endpoint is described in full in llmman's [docs/metrics.md](https://github.com/llmmanorg/llmman/blob/main/docs/metrics.md).
 
 ## Overview
 
-When llama.cpp models are running, each server automatically exposes Prometheus-compatible metrics at its `/metrics` endpoint. The model-runner now aggregates these metrics from all active runners, adds identifying labels, and serves them through a unified `/metrics` endpoint. This provides a comprehensive view of all running models with proper Prometheus labeling.
-
-## Aggregated Metrics Format
-
-Instead of exposing metrics from a single runner, the endpoint now aggregates metrics from all active runners and adds labels to identify the source:
-
-### Example Output
-
-```prometheus
-# HELP llama_prompt_tokens_total Total number of prompt tokens processed
-# TYPE llama_prompt_tokens_total counter
-llama_prompt_tokens_total{backend="llama.cpp",model="llama3.2:latest",mode="completion"} 4934
-llama_prompt_tokens_total{backend="llama.cpp",model="ai/mxbai-embed-large:335M-F16",mode="embedding"} 4525
-
-# HELP llama_generation_tokens_total Total number of tokens generated
-# TYPE llama_generation_tokens_total counter
-llama_generation_tokens_total{backend="llama.cpp",model="llama3.2:latest",mode="completion"} 2156
-
-# HELP llama_requests_total Total number of requests processed
-# TYPE llama_requests_total counter
-llama_requests_total{backend="llama.cpp",model="llama3.2:latest",mode="completion"} 127
-llama_requests_total{backend="llama.cpp",model="ai/mxbai-embed-large:335M-F16",mode="embedding"} 89
-```
-
-### Labels Added
-
-Each metric is automatically labeled with:
-- **`backend`**: The inference backend (e.g., "llama.cpp")
-- **`model`**: The model name (e.g., "llama3.2:latest")
-- **`mode`**: The operation mode ("completion" or "embedding")
+The endpoint is off by default: a daemon without API keys has no authentication, so an upgrade should not start publishing the daemon's version, route mix, model names and model churn to whoever can reach the port. Unset, the route is absent, answers 404 and records nothing.
 
 ## Usage
 
-### Enabling Metrics (Default)
+### Enabling Metrics
 
-By default, the aggregated metrics endpoint is enabled. When the model-runner starts with active runners, you can access metrics at:
+`LLMMAN_METRICS=1` (or `true`, `yes`, `on`) serves the endpoint:
+
+```bash
+LLMMAN_METRICS=1 llmman serve
+```
 
 ```
 GET /metrics
 ```
 
-### Disabling Metrics
-
-To disable the metrics endpoint, set the `DISABLE_METRICS` environment variable:
+The endpoint is on the daemon's own address, `127.0.0.1:17434` unless `LLMMAN_HOST` says otherwise:
 
 ```bash
-export DISABLE_METRICS=1
+curl http://127.0.0.1:17434/metrics
 ```
 
-### TCP Port Access
+With API keys configured (`LLMMAN_API_KEYS`, or `auth.api_keys` in `llmman.conf`) the scrape needs one like any other request: set `authorization: { credentials: <key> }` in the Prometheus scrape config.
 
-If you're running the model-runner with a TCP port (using `MODEL_RUNNER_PORT`), you can access metrics via HTTP:
+### Prometheus Configuration
 
-```bash
-# If MODEL_RUNNER_PORT=8080
-curl http://localhost:8080/metrics
-```
+It is on Prometheus' default path, so a scrape config needs no `metrics_path`:
 
-### Unix Socket Access
-
-If using Unix sockets (default), you'll need to use a tool that supports Unix socket HTTP requests:
-
-```bash
-# Using curl with Unix socket
-curl --unix-socket model-runner.sock http://localhost/metrics
+```yaml
+scrape_configs:
+  - job_name: llmman
+    static_configs:
+      - targets: ["127.0.0.1:17434"]
 ```
 
 ## Metrics Available
 
-The aggregated endpoint exposes all metrics from active llama.cpp runners, typically including:
+Seventeen metric families:
 
-- **Request metrics**: Total requests, request duration, queue statistics
-- **Token metrics**: Prompt tokens, generation tokens, tokens per second
-- **Memory metrics**: Memory usage, cache statistics
-- **Model metrics**: Model loading status, context usage
-- **Performance metrics**: Processing latency, throughput
+| Metric | Type | Labels | What it tells you |
+|--------|------|--------|-------------------|
+| `llmman_build_info` | gauge | `version` | Which build is running; join against it to break a graph out by version. |
+| `llmman_start_time_seconds` | gauge | none | `time() - llmman_start_time_seconds` is uptime; a step down is a restart. |
+| `llmman_scheduling_requests_in_flight` | gauge | none | Requests doing model-scheduling work right now. |
+| `llmman_scheduling_capacity` | gauge | none | The limit those are counted against, i.e. `LLMMAN_MAX_QUEUE.max(1)`. |
+| `llmman_scheduling_rejections_total` | counter | none | Requests refused with a 503 because that limit was full. |
+| `llmman_models_loaded` | gauge | none | Backends currently running, the set `/api/ps` reports. |
+| `llmman_models_loading` | gauge | none | Loads under way; `loaded + loading` is what `LLMMAN_MAX_LOADED_MODELS` caps. |
+| `llmman_model_up` | gauge | `model`, `engine` | 1 while the backend process is alive, 0 once it has died but llmman has not noticed. |
+| `llmman_requests_in_flight` | gauge | `model` | Requests a loaded model is serving or holding, including responses still being sent. |
+| `llmman_requests_queued` | gauge | `model` | Estimate of those waiting for a free `LLMMAN_NUM_PARALLEL` slot. Absent where llmman does not know the slot count (diffusion, `--parallel` in `LLMMAN_LLAMA_ARGS`, no `--ctx-size`). |
+| `llmman_model_loads_total` | counter | `model` | Cold starts per model, the churn a too-small `LLMMAN_MAX_LOADED_MODELS` produces. |
+| `llmman_model_load_duration_seconds` | histogram | `model` | How long a cold start takes, from admission to ready. |
+| `llmman_model_load_oom_retries_total` | counter | `model`, `strategy` | Loads that hit an out-of-memory failure and retried: `evict_others`, `split_mode`, `ctx_shrink`. |
+| `llmman_model_unloads_total` | counter | `model`, `reason` | `idle`, `requested`, `crashed`, `oom`, `evicted`, `reloaded`. |
+| `llmman_http_requests_total` | counter | `route`, `status` | Request rate and error rate by matched route. |
+| `llmman_http_request_ttfb_seconds` | histogram | `route` | Time to response headers. This is the latency number. |
+| `llmman_http_request_duration_seconds` | histogram | `route` | Time to the last byte of the body. |
 
-All metrics retain their original names and types but gain the additional identifying labels.
+### Reading them
+
+On a streaming route, time to the last byte mostly tracks how many tokens were asked for. Graph `_ttfb_` as latency; `_duration_` is for a stream that dies after its first byte.
+
+llmman only notices a dead backend when a request arrives for it, so `sum by (instance) (llmman_models_loaded) - sum by (instance) (llmman_model_up)` is how many dead backends it has not noticed yet.
+
+Per-token counters are deliberately absent: `llama-server` already publishes them on its own `/metrics` when started with `--metrics`.

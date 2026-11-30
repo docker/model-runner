@@ -189,9 +189,9 @@
     
     <div class="form-group">
         <label for="baseUrl">Base API URL:</label>
-        <input type="text" id="baseUrl" value="http://127.0.0.1:12434/engines/v1" placeholder="http://127.0.0.1:12434/engines/v1">
+        <input type="text" id="baseUrl" value="http://127.0.0.1:17434/v1" placeholder="http://127.0.0.1:17434/v1">
         <div id="modelInfo">
-            ℹ️ To pull a model, run: <code>docker model pull &lt;model-name&gt;</code><br>
+            ℹ️ To pull a model, run: <code>llmman pull &lt;model-name&gt;</code><br>
             Find more models at: <a href="https://hub.docker.com/r/ai" target="_blank">https://hub.docker.com/r/ai</a>
         </div>
     </div>
@@ -332,7 +332,7 @@
 
             if (models.length === 0) {
                 modelSelect.innerHTML = '<option value="">No models available</option>';
-                modelWarning.innerHTML = '⚠️ No models found. Please ensure the model runner is active and models are loaded.';
+                modelWarning.innerHTML = '⚠️ No models found. Please ensure llmman is serving and a model is pulled.';
                 modelWarning.classList.add('show');
                 return;
             }

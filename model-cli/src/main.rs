@@ -19,7 +19,7 @@ use tracing_subscriber::EnvFilter;
 
 use handlers::AppState;
 
-/// model-cli: CLI tool for Docker Model Runner and compatible LLM providers.
+/// model-cli: CLI tool for llmman and compatible LLM providers.
 #[derive(Parser, Debug)]
 #[command(name = "model-cli", version, about)]
 struct Cli {
@@ -31,8 +31,9 @@ struct Cli {
 enum Command {
     /// Run an OpenAI-compatible LLM gateway that routes requests to configured providers.
     ///
-    /// Supported providers include Docker Model Runner, Ollama, OpenAI, Anthropic,
-    /// Groq, Mistral, Azure OpenAI, and many more OpenAI-compatible endpoints.
+    /// Supported providers include llmman, Docker Model Runner, Ollama, OpenAI,
+    /// Anthropic, Groq, Mistral, Azure OpenAI, and many more OpenAI-compatible
+    /// endpoints.
     Gateway(GatewayArgs),
 }
 
