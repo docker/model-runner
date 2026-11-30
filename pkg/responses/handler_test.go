@@ -1440,6 +1440,132 @@ func TestStreamingResponseWriter_ToolCallsSharingIndexSplitByID(t *testing.T) {
 	}
 }
 
+func TestHandler_CreateResponse_Streaming_Usage(t *testing.T) {
+	mock := &mockSchedulerHTTP{
+		streaming: true,
+		streamChunks: []string{
+			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n",
+			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n",
+			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":18,\"total_tokens\":30}}\n\n",
+			"data: [DONE]\n\n",
+		},
+	}
+
+	handler := newTestHandler(t, mock)
+
+	reqBody := `{
+		"model": "gpt-4",
+		"input": "Hello",
+		"stream": true,
+		"store": true
+	}`
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	handler.handleCreate(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("failed to read body: %v", err)
+	}
+	bodyStr := string(body)
+
+	// Find response.completed event
+	var completedResp *Response
+	for _, line := range strings.Split(bodyStr, "\n") {
+		data, found := strings.CutPrefix(line, "data: ")
+		if !found {
+			continue
+		}
+		var ev StreamEvent
+		if err := json.Unmarshal([]byte(data), &ev); err == nil && ev.Type == EventResponseCompleted {
+			completedResp = ev.Response
+			break
+		}
+	}
+
+	if completedResp == nil {
+		t.Fatal("expected response.completed event")
+	}
+	if completedResp.Usage == nil {
+		t.Fatal("expected usage to be present in completed response")
+	}
+	if completedResp.Usage.InputTokens != 12 {
+		t.Errorf("completedResp.Usage.InputTokens = %d, want 12", completedResp.Usage.InputTokens)
+	}
+	if completedResp.Usage.OutputTokens != 18 {
+		t.Errorf("completedResp.Usage.OutputTokens = %d, want 18", completedResp.Usage.OutputTokens)
+	}
+	if completedResp.Usage.TotalTokens != 30 {
+		t.Errorf("completedResp.Usage.TotalTokens = %d, want 30", completedResp.Usage.TotalTokens)
+	}
+
+	// Verify the response stored in handler.store also has proper usage
+	stored, ok := handler.store.Get(completedResp.ID)
+	if !ok {
+		t.Fatalf("stored response %s not found", completedResp.ID)
+	}
+	if stored.Usage == nil {
+		t.Fatal("expected stored response usage to be non-nil")
+	}
+	if stored.Usage.InputTokens != 12 {
+		t.Errorf("stored.Usage.InputTokens = %d, want 12", stored.Usage.InputTokens)
+	}
+	if stored.Usage.OutputTokens != 18 {
+		t.Errorf("stored.Usage.OutputTokens = %d, want 18", stored.Usage.OutputTokens)
+	}
+	if stored.Usage.TotalTokens != 30 {
+		t.Errorf("stored.Usage.TotalTokens = %d, want 30", stored.Usage.TotalTokens)
+	}
+}
+
+func TestStreamingResponseWriter_ContentFilterPreservesStatusFailed(t *testing.T) {
+	w := httptest.NewRecorder()
+	resp := NewResponse("resp_test_cf", "gpt-4")
+	s := NewStreamingResponseWriter(w, resp, nil)
+
+	chunk1 := `data: {"id":"chatcmpl-123","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Blocked content"},"finish_reason":"content_filter"}]}`
+	chunkDone := `data: [DONE]`
+
+	_, _ = s.Write([]byte(chunk1 + "\n\n" + chunkDone + "\n\n"))
+
+	if resp.Status != StatusFailed {
+		t.Errorf("resp.Status = %s, want %s", resp.Status, StatusFailed)
+	}
+
+	var hasCompleted, hasFailed bool
+	for _, line := range strings.Split(w.Body.String(), "\n") {
+		data, found := strings.CutPrefix(line, "data: ")
+		if !found {
+			continue
+		}
+		var ev StreamEvent
+		if err := json.Unmarshal([]byte(data), &ev); err == nil {
+			if ev.Type == EventResponseCompleted {
+				hasCompleted = true
+			}
+			if ev.Type == EventResponseFailed {
+				hasFailed = true
+			}
+		}
+	}
+
+	if hasCompleted {
+		t.Error("stream emitted response.completed for content_filter, expected response.failed")
+	}
+	if !hasFailed {
+		t.Error("stream did not emit response.failed for content_filter")
+	}
+}
+
 // Benchmark for response creation
 func BenchmarkHandler_CreateResponse(b *testing.B) {
 	mock := &mockSchedulerHTTP{
