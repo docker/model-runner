@@ -206,7 +206,7 @@ jobs:
         uses: ./.github/actions/load-go-version
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: ${{ steps.versions.outputs.go-version }}
           cache: true
@@ -487,7 +487,7 @@ jobs:
       - name: Generate Desktop release token
         id: desktop-token
         if: steps.published.outputs.already != 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.CLI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CLI_RELEASE_APP_PRIVATE_KEY }}
@@ -596,7 +596,7 @@ jobs:
     steps:
       - name: Generate packaging token
         id: packaging-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.CLI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CLI_RELEASE_APP_PRIVATE_KEY }}
@@ -695,7 +695,7 @@ jobs:
 
       - name: Generate deploy token
         id: deploy-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.CLI_RELEASE_APP_ID }}
           private-key: ${{ secrets.CLI_RELEASE_APP_PRIVATE_KEY }}
