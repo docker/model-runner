@@ -16,6 +16,7 @@ type StreamingResponseWriter struct {
 	sequenceNumber int
 	headersSent    bool
 	buffer         strings.Builder
+	failedEmitted  bool
 
 	// State for building the response
 	currentItemID      string
@@ -139,7 +140,15 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 		// Response.Status.FinishReason are preserved even when the final chunk has no text.
 		if dataStr != "" && dataStr != "[DONE]" {
 			var metaEnvelope struct {
-				Usage   *Usage `json:"usage,omitempty"`
+				Usage *struct {
+					PromptTokens            int                  `json:"prompt_tokens"`
+					CompletionTokens        int                  `json:"completion_tokens"`
+					InputTokens             int                  `json:"input_tokens"`
+					OutputTokens            int                  `json:"output_tokens"`
+					TotalTokens             int                  `json:"total_tokens"`
+					OutputTokensDetails     *OutputTokensDetails `json:"output_tokens_details,omitempty"`
+					CompletionTokensDetails *OutputTokensDetails `json:"completion_tokens_details,omitempty"`
+				} `json:"usage,omitempty"`
 				Choices []struct {
 					FinishReason string          `json:"finish_reason,omitempty"`
 					Delta        json.RawMessage `json:"delta,omitempty"`
@@ -174,10 +183,27 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 
 			// If upstream sent usage only in the final chunk, capture it once.
 			if metaEnvelope.Usage != nil && s.response != nil && s.response.Usage == nil {
+				inputTokens := metaEnvelope.Usage.PromptTokens
+				if inputTokens == 0 {
+					inputTokens = metaEnvelope.Usage.InputTokens
+				}
+				outputTokens := metaEnvelope.Usage.CompletionTokens
+				if outputTokens == 0 {
+					outputTokens = metaEnvelope.Usage.OutputTokens
+				}
+				totalTokens := metaEnvelope.Usage.TotalTokens
+				if totalTokens == 0 && (inputTokens > 0 || outputTokens > 0) {
+					totalTokens = inputTokens + outputTokens
+				}
+				outputDetails := metaEnvelope.Usage.OutputTokensDetails
+				if outputDetails == nil {
+					outputDetails = metaEnvelope.Usage.CompletionTokensDetails
+				}
 				s.response.Usage = &Usage{
-					InputTokens:  metaEnvelope.Usage.InputTokens,
-					OutputTokens: metaEnvelope.Usage.OutputTokens,
-					TotalTokens:  metaEnvelope.Usage.TotalTokens,
+					InputTokens:         inputTokens,
+					OutputTokens:        outputTokens,
+					TotalTokens:         totalTokens,
+					OutputTokensDetails: outputDetails,
 				}
 			}
 
@@ -521,15 +547,21 @@ func (s *StreamingResponseWriter) finalize() {
 	}
 	s.response.Output = append(s.response.Output, output...)
 
-	// Update response status
-	s.response.Status = StatusCompleted
-
-	// Send response.completed
-	s.sendEvent(EventResponseCompleted, &StreamEvent{
-		Type:           EventResponseCompleted,
-		SequenceNumber: s.nextSeq(),
-		Response:       s.response,
-	})
+	// Update response status if not already marked as failed
+	if s.response.Status != StatusFailed {
+		s.response.Status = StatusCompleted
+		s.sendEvent(EventResponseCompleted, &StreamEvent{
+			Type:           EventResponseCompleted,
+			SequenceNumber: s.nextSeq(),
+			Response:       s.response,
+		})
+	} else if !s.failedEmitted {
+		s.sendEvent(EventResponseFailed, &StreamEvent{
+			Type:           EventResponseFailed,
+			SequenceNumber: s.nextSeq(),
+			Response:       s.response,
+		})
+	}
 
 	// Store the final response
 	if s.store != nil {
@@ -539,6 +571,9 @@ func (s *StreamingResponseWriter) finalize() {
 
 // sendEvent sends an SSE event.
 func (s *StreamingResponseWriter) sendEvent(eventType string, event *StreamEvent) {
+	if eventType == EventResponseFailed {
+		s.failedEmitted = true
+	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return

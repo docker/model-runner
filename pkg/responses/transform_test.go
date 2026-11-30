@@ -678,3 +678,36 @@ func TestGenerateIDs(t *testing.T) {
 func startsWith(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
 }
+
+func TestTransformRequestToChatCompletion_StreamOptions(t *testing.T) {
+	// When Stream is true, StreamOptions.IncludeUsage must be true
+	streamReq := &CreateRequest{
+		Model:  "gpt-4",
+		Input:  json.RawMessage(`"Hello"`),
+		Stream: true,
+	}
+	chatReq, err := TransformRequestToChatCompletion(streamReq, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if chatReq.StreamOptions == nil {
+		t.Fatal("expected StreamOptions to be non-nil when Stream is true")
+	}
+	if !chatReq.StreamOptions.IncludeUsage {
+		t.Errorf("expected StreamOptions.IncludeUsage to be true, got false")
+	}
+
+	// When Stream is false, StreamOptions must be nil
+	nonStreamReq := &CreateRequest{
+		Model:  "gpt-4",
+		Input:  json.RawMessage(`"Hello"`),
+		Stream: false,
+	}
+	chatReqNonStream, err := TransformRequestToChatCompletion(nonStreamReq, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if chatReqNonStream.StreamOptions != nil {
+		t.Errorf("expected StreamOptions to be nil when Stream is false, got %+v", chatReqNonStream.StreamOptions)
+	}
+}
