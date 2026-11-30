@@ -22,6 +22,12 @@ type ChatCompletionRequest struct {
 	User              string              `json:"user,omitempty"`
 	ParallelToolCalls *bool               `json:"parallel_tool_calls,omitempty"`
 	ResponseFormat    *ChatResponseFormat `json:"response_format,omitempty"`
+	StreamOptions     *ChatStreamOptions  `json:"stream_options,omitempty"`
+}
+
+// ChatStreamOptions configures streaming options for chat completions.
+type ChatStreamOptions struct {
+	IncludeUsage bool `json:"include_usage,omitempty"`
 }
 
 // ChatResponseFormat configures output formatting in chat completions.
@@ -149,6 +155,11 @@ func TransformRequestToChatCompletion(req *CreateRequest, store *Store) (*ChatCo
 		User:              req.User,
 		ParallelToolCalls: req.ParallelToolCalls,
 		ToolChoice:        req.ToolChoice,
+	}
+	if req.Stream {
+		chatReq.StreamOptions = &ChatStreamOptions{
+			IncludeUsage: true,
+		}
 	}
 
 	responseFormat, err := responseFormatFromText(req.Text)

@@ -16,6 +16,7 @@ type StreamingResponseWriter struct {
 	sequenceNumber int
 	headersSent    bool
 	buffer         strings.Builder
+	failedEmitted  bool
 
 	// State for building the response
 	currentItemID      string
@@ -140,11 +141,13 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 		if dataStr != "" && dataStr != "[DONE]" {
 			var metaEnvelope struct {
 				Usage *struct {
-					PromptTokens     int `json:"prompt_tokens"`
-					CompletionTokens int `json:"completion_tokens"`
-					InputTokens      int `json:"input_tokens"`
-					OutputTokens     int `json:"output_tokens"`
-					TotalTokens      int `json:"total_tokens"`
+					PromptTokens            int                  `json:"prompt_tokens"`
+					CompletionTokens        int                  `json:"completion_tokens"`
+					InputTokens             int                  `json:"input_tokens"`
+					OutputTokens            int                  `json:"output_tokens"`
+					TotalTokens             int                  `json:"total_tokens"`
+					OutputTokensDetails     *OutputTokensDetails `json:"output_tokens_details,omitempty"`
+					CompletionTokensDetails *OutputTokensDetails `json:"completion_tokens_details,omitempty"`
 				} `json:"usage,omitempty"`
 				Choices []struct {
 					FinishReason string          `json:"finish_reason,omitempty"`
@@ -192,10 +195,15 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 				if totalTokens == 0 && (inputTokens > 0 || outputTokens > 0) {
 					totalTokens = inputTokens + outputTokens
 				}
+				outputDetails := metaEnvelope.Usage.OutputTokensDetails
+				if outputDetails == nil {
+					outputDetails = metaEnvelope.Usage.CompletionTokensDetails
+				}
 				s.response.Usage = &Usage{
-					InputTokens:  inputTokens,
-					OutputTokens: outputTokens,
-					TotalTokens:  totalTokens,
+					InputTokens:         inputTokens,
+					OutputTokens:        outputTokens,
+					TotalTokens:         totalTokens,
+					OutputTokensDetails: outputDetails,
 				}
 			}
 
@@ -547,7 +555,7 @@ func (s *StreamingResponseWriter) finalize() {
 			SequenceNumber: s.nextSeq(),
 			Response:       s.response,
 		})
-	} else {
+	} else if !s.failedEmitted {
 		s.sendEvent(EventResponseFailed, &StreamEvent{
 			Type:           EventResponseFailed,
 			SequenceNumber: s.nextSeq(),
@@ -563,6 +571,9 @@ func (s *StreamingResponseWriter) finalize() {
 
 // sendEvent sends an SSE event.
 func (s *StreamingResponseWriter) sendEvent(eventType string, event *StreamEvent) {
+	if eventType == EventResponseFailed {
+		s.failedEmitted = true
+	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return

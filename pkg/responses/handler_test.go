@@ -1447,7 +1447,7 @@ func TestHandler_CreateResponse_Streaming_Usage(t *testing.T) {
 			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n",
 			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n",
 			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":18,\"total_tokens\":30}}\n\n",
+			"data: {\"id\":\"chatcmpl-123\",\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"gpt-4\",\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":18,\"total_tokens\":30,\"completion_tokens_details\":{\"reasoning_tokens\":7}}}\n\n",
 			"data: [DONE]\n\n",
 		},
 	}
@@ -1471,6 +1471,7 @@ func TestHandler_CreateResponse_Streaming_Usage(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
+	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -1507,6 +1508,12 @@ func TestHandler_CreateResponse_Streaming_Usage(t *testing.T) {
 	if completedResp.Usage.TotalTokens != 30 {
 		t.Errorf("completedResp.Usage.TotalTokens = %d, want 30", completedResp.Usage.TotalTokens)
 	}
+	if completedResp.Usage.OutputTokensDetails == nil {
+		t.Fatal("expected completedResp.Usage.OutputTokensDetails to be non-nil")
+	}
+	if completedResp.Usage.OutputTokensDetails.ReasoningTokens != 7 {
+		t.Errorf("completedResp.Usage.OutputTokensDetails.ReasoningTokens = %d, want 7", completedResp.Usage.OutputTokensDetails.ReasoningTokens)
+	}
 
 	// Verify the response stored in handler.store also has proper usage
 	stored, ok := handler.store.Get(completedResp.ID)
@@ -1524,6 +1531,74 @@ func TestHandler_CreateResponse_Streaming_Usage(t *testing.T) {
 	}
 	if stored.Usage.TotalTokens != 30 {
 		t.Errorf("stored.Usage.TotalTokens = %d, want 30", stored.Usage.TotalTokens)
+	}
+	if stored.Usage.OutputTokensDetails == nil {
+		t.Fatal("expected stored.Usage.OutputTokensDetails to be non-nil")
+	}
+	if stored.Usage.OutputTokensDetails.ReasoningTokens != 7 {
+		t.Errorf("stored.Usage.OutputTokensDetails.ReasoningTokens = %d, want 7", stored.Usage.OutputTokensDetails.ReasoningTokens)
+	}
+}
+
+func TestStreamingResponseWriter_OutputTokensDetails(t *testing.T) {
+	w := httptest.NewRecorder()
+	resp := NewResponse("resp_test_output_tokens", "gpt-4")
+	s := NewStreamingResponseWriter(w, resp, nil)
+
+	usageChunk := `data: {"id":"chatcmpl-123","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30,"output_tokens_details":{"reasoning_tokens":5}}}`
+	doneChunk := `data: [DONE]`
+
+	_, _ = s.Write([]byte(usageChunk + "\n\n" + doneChunk + "\n\n"))
+
+	if resp.Usage == nil {
+		t.Fatal("expected resp.Usage to be non-nil")
+	}
+	if resp.Usage.OutputTokensDetails == nil {
+		t.Fatal("expected resp.Usage.OutputTokensDetails to be non-nil")
+	}
+	if resp.Usage.OutputTokensDetails.ReasoningTokens != 5 {
+		t.Errorf("resp.Usage.OutputTokensDetails.ReasoningTokens = %d, want 5", resp.Usage.OutputTokensDetails.ReasoningTokens)
+	}
+}
+
+func TestStreamingResponseWriter_MalformedChunkThenDoneNoDuplicateFailed(t *testing.T) {
+	w := httptest.NewRecorder()
+	resp := NewResponse("resp_test_malformed", "gpt-4")
+	s := NewStreamingResponseWriter(w, resp, nil)
+
+	// Send a malformed JSON chunk followed by [DONE] in separate writes
+	malformedChunk := `data: {"id": invalid json`
+	doneChunk := `data: [DONE]`
+
+	_, _ = s.Write([]byte(malformedChunk + "\n\n"))
+	_, _ = s.Write([]byte(doneChunk + "\n\n"))
+
+	var failedCount int
+	var completedCount int
+	for _, line := range strings.Split(w.Body.String(), "\n") {
+		data, found := strings.CutPrefix(line, "data: ")
+		if !found {
+			continue
+		}
+		var ev StreamEvent
+		if err := json.Unmarshal([]byte(data), &ev); err == nil {
+			if ev.Type == EventResponseFailed {
+				failedCount++
+			}
+			if ev.Type == EventResponseCompleted {
+				completedCount++
+			}
+		}
+	}
+
+	if failedCount != 1 {
+		t.Errorf("emitted %d response.failed events, want exactly 1", failedCount)
+	}
+	if completedCount != 0 {
+		t.Errorf("emitted %d response.completed events, want 0", completedCount)
+	}
+	if resp.Status != StatusFailed {
+		t.Errorf("resp.Status = %s, want %s", resp.Status, StatusFailed)
 	}
 }
 
