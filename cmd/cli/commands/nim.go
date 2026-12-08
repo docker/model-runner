@@ -462,6 +462,9 @@ func chatWithNIM(cmd *cobra.Command, model, prompt string) error {
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				continue
 			}
+			if err := chunk.Err(); err != nil {
+				return err
+			}
 			if len(chunk.Choices) > 0 {
 				cmd.Print(chunk.Choices[0].Delta.Content)
 			}

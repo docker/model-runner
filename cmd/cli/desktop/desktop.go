@@ -668,6 +668,9 @@ func (c *Client) ChatWithMessagesContext(ctx context.Context, model string, conv
 			if err := json.Unmarshal(body, &nonStreamResp); err != nil {
 				return assistantResponse.String(), fmt.Errorf("error parsing response: %w", err)
 			}
+			if err := nonStreamResp.Err(); err != nil {
+				return assistantResponse.String(), err
+			}
 
 			// Extract content from non-streaming response
 			if len(nonStreamResp.Choices) > 0 {
@@ -719,6 +722,13 @@ func (c *Client) ChatWithMessagesContext(ctx context.Context, model string, conv
 				if err := json.Unmarshal([]byte(data), &streamResp); err != nil {
 					resp.Body.Close()
 					return assistantResponse.String(), fmt.Errorf("error parsing stream response: %w", err)
+				}
+
+				// The backend reports failures that happen after the 200
+				// status was sent as an error event in the stream.
+				if err := streamResp.Err(); err != nil {
+					resp.Body.Close()
+					return assistantResponse.String(), err
 				}
 
 				if streamResp.Usage != nil {

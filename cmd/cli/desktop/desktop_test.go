@@ -360,6 +360,57 @@ func TestChatWithMessagesContext_Non500ErrorNotRetried(t *testing.T) {
 	assert.Contains(t, err.Error(), "out of memory")
 }
 
+// TestChatWithMessagesContext_StreamError verifies that an error event sent by the
+// backend in the middle of a stream is returned instead of being ignored.
+func TestChatWithMessagesContext_StreamError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mockdesktop.NewMockDockerHttpClient(ctrl)
+	client := New(NewContextForMock(mockClient))
+
+	body := `data: {"choices":[{"delta":{"content":"Hello"}}]}` + "\n\n" +
+		`data: {"error":{"code":400,"message":"context size exceeded","type":"invalid_request_error"}}` + "\n\n"
+	mockClient.EXPECT().Do(gomock.Any()).Return(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(bytes.NewBufferString(body)),
+	}, nil)
+
+	resp, err := client.ChatWithMessagesContext(
+		t.Context(), "gemma3", nil, "hi", nil,
+		func(string) {},
+		false,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context size exceeded")
+	assert.Equal(t, "Hello", resp)
+}
+
+// TestChatWithMessagesContext_NonStreamError verifies that a JSON error body
+// returned with a 200 status is reported instead of being treated as success.
+func TestChatWithMessagesContext_NonStreamError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mockdesktop.NewMockDockerHttpClient(ctrl)
+	client := New(NewContextForMock(mockClient))
+
+	mockClient.EXPECT().Do(gomock.Any()).Return(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"code":400,"message":"context size exceeded"}}`)),
+	}, nil)
+
+	_, err := client.ChatWithMessagesContext(
+		t.Context(), "gemma3", nil, "hi", nil,
+		func(string) {},
+		false,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context size exceeded")
+}
+
 func TestIsRetryableError(t *testing.T) {
 	tests := []struct {
 		name     string
