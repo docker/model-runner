@@ -1,8 +1,55 @@
 package commands
 
 import (
+	"bytes"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
+
+type nimRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f nimRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestChatWithNIMDecodesStreamedContent(t *testing.T) {
+	stream := `data: {"choices":[{"delta":{"role":"assistant"}}]}
+
+data: {"choices":[{"delta":{"content":"say \"hi\""}}]}
+
+data: {"choices":[{"delta":{"content":" if a \u003c b\n"}}]}
+
+data: {"choices":[{"delta":{"content":"C:\\new"}}]}
+
+data: [DONE]
+`
+	// chatWithNIM uses a fixed localhost port, so fake the transport instead.
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = nimRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(stream)),
+		}, nil
+	})
+
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+
+	if err := chatWithNIM(cmd, "nvcr.io/nim/meta/llama:latest", "hello"); err != nil {
+		t.Fatalf("chatWithNIM() error = %v", err)
+	}
+
+	want := "say \"hi\" if a < b\nC:\\new"
+	if got := out.String(); got != want {
+		t.Errorf("chatWithNIM() output = %q, want %q", got, want)
+	}
+}
 
 func TestIsNIMImage(t *testing.T) {
 	tests := []struct {
