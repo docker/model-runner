@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -36,22 +37,31 @@ func newRequestsCmd() *cobra.Command {
 			defer cancel()
 
 			if follow {
-				scanner := bufio.NewScanner(responseBody)
+				// Each data line carries whole requests and responses, so
+				// don't use bufio.Scanner and its line length limit.
+				reader := bufio.NewReader(responseBody)
 				cmd.Println("Connected to request stream. Press Ctrl+C to stop.")
 				var currentEvent string
-				for scanner.Scan() {
+				for {
+					line, readErr := reader.ReadString('\n')
+					if readErr != nil && !errors.Is(readErr, io.EOF) {
+						return fmt.Errorf("failed to read request stream: %w", readErr)
+					}
 					select {
 					case <-cmd.Context().Done():
 						return nil
 					default:
 					}
-					line := scanner.Text()
+					line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 					if strings.HasPrefix(line, "event: ") {
 						currentEvent = strings.TrimPrefix(line, "event: ")
 					} else if strings.HasPrefix(line, "data: ") &&
 						(currentEvent == "new_request" || currentEvent == "existing_request") {
 						data := strings.TrimPrefix(line, "data: ")
 						cmd.Println(data)
+					}
+					if readErr != nil {
+						break
 					}
 				}
 				cmd.Println("Stream closed by server.")
