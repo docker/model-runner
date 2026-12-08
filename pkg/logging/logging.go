@@ -65,9 +65,16 @@ func NewWriter(logger *slog.Logger) io.WriteCloser {
 
 func (sw *slogWriter) scan() {
 	defer close(sw.done)
-	scanner := bufio.NewScanner(sw.pr)
-	for scanner.Scan() {
-		sw.logger.Log(context.Background(), slog.LevelInfo, scanner.Text())
+	// bufio.Scanner gives up on lines over 64 KiB, which would leave the pipe
+	// undrained and block every later Write. ReadLine instead returns such a
+	// line in chunks, so memory stays bounded and each chunk gets logged.
+	reader := bufio.NewReaderSize(sw.pr, bufio.MaxScanTokenSize)
+	for {
+		line, _, err := reader.ReadLine()
+		if err != nil {
+			return
+		}
+		sw.logger.Log(context.Background(), slog.LevelInfo, string(line))
 	}
 }
 
