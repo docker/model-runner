@@ -1,5 +1,7 @@
 package desktop
 
+import "fmt"
+
 // Tool represents an OpenAI function tool definition.
 type Tool struct {
 	Type     string       `json:"type"`
@@ -79,4 +81,15 @@ type OpenAIChatResponse struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		TotalTokens      int `json:"total_tokens"`
 	} `json:"usage,omitempty"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+}
+
+// Err returns the error the backend reported in the response body, if any.
+func (r *OpenAIChatResponse) Err() error {
+	if r.Error == nil {
+		return nil
+	}
+	return fmt.Errorf("error in response: %s", r.Error.Message)
 }
