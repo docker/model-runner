@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/docker/model-runner/cmd/cli/desktop"
 	gpupkg "github.com/docker/model-runner/cmd/cli/pkg/gpu"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -457,24 +458,12 @@ func chatWithNIM(cmd *cobra.Command, model, prompt string) error {
 				continue
 			}
 
-			// Parse the JSON and extract the content
-			// For simplicity, we'll use basic string parsing
-			// In production, we'd use proper JSON parsing
-			if strings.Contains(data, `"content"`) {
-				// Extract content field - simple approach
-				contentStart := strings.Index(data, `"content":"`)
-				if contentStart != -1 {
-					contentStart += len(`"content":"`)
-					contentEnd := strings.Index(data[contentStart:], `"`)
-					if contentEnd != -1 {
-						content := data[contentStart : contentStart+contentEnd]
-						// Unescape basic JSON escapes
-						content = strings.ReplaceAll(content, `\n`, "\n")
-						content = strings.ReplaceAll(content, `\t`, "\t")
-						content = strings.ReplaceAll(content, `\"`, `"`)
-						cmd.Print(content)
-					}
-				}
+			var chunk desktop.OpenAIChatResponse
+			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+				continue
+			}
+			if len(chunk.Choices) > 0 {
+				cmd.Print(chunk.Choices[0].Delta.Content)
 			}
 		}
 	}
