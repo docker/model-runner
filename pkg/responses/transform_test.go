@@ -711,3 +711,74 @@ func TestTransformRequestToChatCompletion_StreamOptions(t *testing.T) {
 		t.Errorf("expected StreamOptions to be nil when Stream is false, got %+v", chatReqNonStream.StreamOptions)
 	}
 }
+
+func TestTransformRequestToChatCompletion_ReplayedToolLoop(t *testing.T) {
+	const (
+		user  = `{"role":"user","content":"hi"}`
+		call1 = `{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"}`
+		call2 = `{"type":"function_call","call_id":"c2","name":"g","arguments":"{}"}`
+		text  = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"checking"}]}`
+		more  = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}`
+		out1  = `{"type":"function_call_output","call_id":"c1","output":"ok"}`
+		out2  = `{"type":"function_call_output","call_id":"c2","output":[{"type":"input_text","text":"o"},{"type":"input_text","text":"k"}]}`
+
+		wantUser  = `{"role":"user","content":"hi"}`
+		toolCall1 = `{"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}`
+		toolCall2 = `{"id":"c2","type":"function","function":{"name":"g","arguments":"{}"}}`
+		wantOut1  = `{"role":"tool","content":"ok","tool_call_id":"c1"}`
+		wantOut2  = `{"role":"tool","content":"ok","tool_call_id":"c2"}`
+		wantText  = `[{"type":"text","text":"checking"}]`
+		wantBoth  = `[{"type":"text","text":"checking"},{"type":"text","text":"done"}]`
+	)
+
+	tests := []struct {
+		name  string
+		input []string
+		want  []string
+	}{
+		{
+			name:  "single call",
+			input: []string{user, call1, out1},
+			want:  []string{wantUser, `{"role":"assistant","content":null,"tool_calls":[` + toolCall1 + `]}`, wantOut1},
+		},
+		{
+			name:  "parallel calls with array output",
+			input: []string{user, call1, call2, out1, out2},
+			want:  []string{wantUser, `{"role":"assistant","content":null,"tool_calls":[` + toolCall1 + `,` + toolCall2 + `]}`, wantOut1, wantOut2},
+		},
+		{
+			name:  "text before call",
+			input: []string{user, text, call1, out1},
+			want:  []string{wantUser, `{"role":"assistant","content":` + wantText + `,"tool_calls":[` + toolCall1 + `]}`, wantOut1},
+		},
+		{
+			name:  "text after call",
+			input: []string{user, call1, text, out1},
+			want:  []string{wantUser, `{"role":"assistant","content":` + wantText + `,"tool_calls":[` + toolCall1 + `]}`, wantOut1},
+		},
+		{
+			name:  "text before and after call",
+			input: []string{user, text, call1, more, out1},
+			want:  []string{wantUser, `{"role":"assistant","content":` + wantBoth + `,"tool_calls":[` + toolCall1 + `]}`, wantOut1},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chatReq, err := TransformRequestToChatCompletion(&CreateRequest{
+				Model: "m",
+				Input: json.RawMessage("[" + strings.Join(tt.input, ",") + "]"),
+			}, nil)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got, err := json.Marshal(chatReq.Messages)
+			if err != nil {
+				t.Fatalf("marshal messages: %v", err)
+			}
+			if want := "[" + strings.Join(tt.want, ",") + "]"; string(got) != want {
+				t.Errorf("messages = %s\nwant %s", got, want)
+			}
+		})
+	}
+}

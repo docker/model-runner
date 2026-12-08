@@ -295,11 +295,12 @@ type InputItem struct {
 	// Content can be a string or array of content parts.
 	Content json.RawMessage `json:"content,omitempty"`
 
-	// CallID is for function_call_output items.
+	// CallID is for function_call and function_call_output items.
 	CallID string `json:"call_id,omitempty"`
 
 	// Output is the function output for function_call_output items.
-	Output string `json:"output,omitempty"`
+	// It can be a string or array of input_text parts.
+	Output json.RawMessage `json:"output,omitempty"`
 
 	// ID is for referencing items.
 	ID string `json:"id,omitempty"`
