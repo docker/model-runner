@@ -308,11 +308,31 @@ func convertInputItems(items []InputItem) ([]ChatMessage, error) {
 
 	for _, item := range items {
 		switch {
+		case item.Type == ItemTypeFunctionCall:
+			// Function call -> tool call on the assistant message. Parallel
+			// calls and any text of the same turn share one message.
+			if n := len(messages); n == 0 || messages[n-1].Role != "assistant" {
+				messages = append(messages, ChatMessage{Role: "assistant"})
+			}
+			last := &messages[len(messages)-1]
+			last.ToolCalls = append(last.ToolCalls, ChatToolCall{
+				ID:   item.CallID,
+				Type: "function",
+				Function: ChatFunctionCall{
+					Name:      item.Name,
+					Arguments: item.Arguments,
+				},
+			})
+
 		case item.Type == ItemTypeFunctionCallOutput || item.CallID != "":
 			// Function call output -> tool message
+			output, err := parseFunctionCallOutput(item.Output)
+			if err != nil {
+				return nil, err
+			}
 			messages = append(messages, ChatMessage{
 				Role:       "tool",
-				Content:    item.Output,
+				Content:    output,
 				ToolCallID: item.CallID,
 			})
 
@@ -329,6 +349,14 @@ func convertInputItems(items []InputItem) ([]ChatMessage, error) {
 					return nil, err
 				}
 				msg.Content = content
+			}
+
+			// Text that follows its turn's function calls must not separate
+			// them from the tool messages.
+			if n := len(messages); item.Role == "assistant" && n > 0 &&
+				len(messages[n-1].ToolCalls) > 0 {
+				messages[n-1].Content = mergeContent(messages[n-1].Content, msg.Content)
+				continue
 			}
 
 			messages = append(messages, msg)
@@ -351,6 +379,59 @@ func convertInputItems(items []InputItem) ([]ChatMessage, error) {
 	return messages, nil
 }
 
+// mergeContent appends add to existing. Each is nil, a string or a slice of
+// content parts.
+func mergeContent(existing, add interface{}) interface{} {
+	if existing == nil {
+		return add
+	}
+	if add == nil {
+		return existing
+	}
+	return append(contentParts(existing), contentParts(add)...)
+}
+
+// contentParts converts message content into a slice of content parts.
+func contentParts(content interface{}) []ChatContentPart {
+	switch c := content.(type) {
+	case []ChatContentPart:
+		return c
+	case string:
+		if c != "" {
+			return []ChatContentPart{{Type: "text", Text: c}}
+		}
+	}
+	return nil
+}
+
+// parseFunctionCallOutput parses a function output, which can be a string or
+// array of input_text parts.
+func parseFunctionCallOutput(output json.RawMessage) (string, error) {
+	if len(output) == 0 {
+		return "", nil
+	}
+
+	var strOutput string
+	if err := json.Unmarshal(output, &strOutput); err == nil {
+		return strOutput, nil
+	}
+
+	var parts []InputContentPart
+	if err := json.Unmarshal(output, &parts); err != nil {
+		return "", fmt.Errorf("output must be string or array: %w", err)
+	}
+
+	var text strings.Builder
+	for _, part := range parts {
+		if part.Type != ContentTypeInputText {
+			return "", fmt.Errorf("unsupported function call output content type %q", part.Type)
+		}
+		text.WriteString(part.Text)
+	}
+
+	return text.String(), nil
+}
+
 // parseContent parses content which can be a string or array of content parts.
 func parseContent(content json.RawMessage) (interface{}, error) {
 	// Try string first
@@ -369,7 +450,7 @@ func parseContent(content json.RawMessage) (interface{}, error) {
 	chatParts := make([]ChatContentPart, 0, len(parts))
 	for _, part := range parts {
 		switch part.Type {
-		case ContentTypeInputText, "text":
+		case ContentTypeInputText, ContentTypeOutputText, "text":
 			chatParts = append(chatParts, ChatContentPart{
 				Type: "text",
 				Text: part.Text,
