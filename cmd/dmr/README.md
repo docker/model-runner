@@ -44,5 +44,6 @@ make build-dmr-cross   # cross-compile every published target into dist/dmr/<os>
 `dmr` has no cgo dependencies, so it cross-compiles cleanly for macOS
 (arm64), Linux (amd64/arm64), and Windows (amd64) from any host. See
 [`../../packaging/README.md`](../../packaging/README.md) for how these
-builds are released via Homebrew (`brew install docker/tap/dmr`) and WinGet
-(`winget install Docker.dmr`).
+builds are released via WinGet (`winget install Docker.dmr`) and as archives on
+each `dmr-v*` GitHub release. The Homebrew formula (`docker/tap/dmr`) is not
+published yet.

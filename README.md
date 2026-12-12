@@ -39,14 +39,12 @@ the full model management CLI (`run`, `ls`, `pull`, `rm`, `ps`, ...). It has
 no dependency on Docker Desktop or a running Docker Engine.
 
 ```bash
-# macOS (arm64)
-brew install docker/tap/dmr
-
 # Windows (amd64)
 winget install Docker.dmr
 ```
 
-Linux users can download a prebuilt archive from the
+A Homebrew formula (`docker/tap/dmr`) is not published yet. macOS (arm64)
+and Linux users can download a prebuilt archive from the
 [latest `dmr-v*` release](https://github.com/docker/model-runner/releases)
 or build it from source (see [`cmd/dmr`](./cmd/dmr)):
 
