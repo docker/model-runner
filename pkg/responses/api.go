@@ -17,6 +17,7 @@ const (
 	StatusQueued     = "queued"
 	StatusInProgress = "in_progress"
 	StatusCompleted  = "completed"
+	StatusIncomplete = "incomplete"
 	StatusCancelled  = "cancelled"
 	StatusFailed     = "failed"
 )

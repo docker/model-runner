@@ -516,6 +516,11 @@ func getConversationHistory(resp *Response, store *Store) []ChatMessage {
 	return messages
 }
 
+func (r *Response) markTruncated() {
+	r.Status = StatusIncomplete
+	r.IncompleteDetails = &IncompleteDetails{Reason: "max_output_tokens"}
+}
+
 // TransformChatCompletionToResponse converts a chat completion response to a Responses API response.
 func TransformChatCompletionToResponse(chatResp *ChatCompletionResponse, respID, model string) *Response {
 	resp := NewResponse(respID, model)
@@ -523,6 +528,9 @@ func TransformChatCompletionToResponse(chatResp *ChatCompletionResponse, respID,
 
 	if len(chatResp.Choices) > 0 {
 		choice := chatResp.Choices[0]
+		if choice.FinishReason == "length" {
+			resp.markTruncated()
+		}
 
 		// Handle tool calls
 		if len(choice.Message.ToolCalls) > 0 {
@@ -530,7 +538,7 @@ func TransformChatCompletionToResponse(chatResp *ChatCompletionResponse, respID,
 				resp.Output = append(resp.Output, OutputItem{
 					ID:        GenerateItemID(),
 					Type:      ItemTypeFunctionCall,
-					Status:    StatusCompleted,
+					Status:    resp.Status,
 					CallID:    tc.ID,
 					Name:      tc.Function.Name,
 					Arguments: tc.Function.Arguments,
@@ -544,7 +552,7 @@ func TransformChatCompletionToResponse(chatResp *ChatCompletionResponse, respID,
 				ID:     GenerateMessageID(),
 				Type:   ItemTypeMessage,
 				Role:   "assistant",
-				Status: StatusCompleted,
+				Status: resp.Status,
 				Content: []ContentPart{{
 					Type:        ContentTypeOutputText,
 					Text:        content,
@@ -593,7 +601,7 @@ func TransformChatCompletionToResponse(chatResp *ChatCompletionResponse, respID,
 					ID:      GenerateMessageID(),
 					Type:    ItemTypeMessage,
 					Role:    "assistant",
-					Status:  StatusCompleted,
+					Status:  resp.Status,
 					Content: contentPartsList,
 				}
 				resp.Output = append(resp.Output, msgItem)
