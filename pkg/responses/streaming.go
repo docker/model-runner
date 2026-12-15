@@ -9,14 +9,14 @@ import (
 
 // StreamingResponseWriter transforms chat completion SSE events to Responses API SSE events.
 type StreamingResponseWriter struct {
-	w              http.ResponseWriter
-	flusher        http.Flusher
-	response       *Response
-	store          *Store
-	sequenceNumber int
-	headersSent    bool
-	buffer         strings.Builder
-	failedEmitted  bool
+	w               http.ResponseWriter
+	flusher         http.Flusher
+	response        *Response
+	store           *Store
+	sequenceNumber  int
+	headersSent     bool
+	buffer          strings.Builder
+	terminalEmitted bool
 
 	// State for building the response
 	currentItemID      string
@@ -57,30 +57,23 @@ func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 	s.headersSent = true
 
 	if statusCode != http.StatusOK {
-		// Send error event before writing the status code
+		s.w.Header().Set("Content-Type", "text/event-stream")
+		s.w.WriteHeader(statusCode)
 		s.response.Status = StatusFailed
+		s.response.Error = &ErrorDetail{
+			Code:    "upstream_error",
+			Message: fmt.Sprintf("Upstream service returned status code: %d", statusCode),
+		}
 		s.sendEvent(EventError, &StreamEvent{
 			Type:           EventError,
 			SequenceNumber: s.nextSeq(),
-			Error: &ErrorDetail{
-				Code:    "upstream_error",
-				Message: fmt.Sprintf("Upstream service returned status code: %d", statusCode),
-			},
+			Error:          s.response.Error,
 		})
-
-		// Send response.failed event
 		s.sendEvent(EventResponseFailed, &StreamEvent{
 			Type:           EventResponseFailed,
 			SequenceNumber: s.nextSeq(),
 			Response:       s.response,
 		})
-
-		// Store the failed response
-		if s.store != nil {
-			s.store.Save(s.response)
-		}
-
-		s.w.WriteHeader(statusCode)
 		return
 	}
 
@@ -128,6 +121,9 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 	}
 
 	for _, line := range lines {
+		if s.terminalEmitted {
+			break
+		}
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "data: ") {
 			continue
@@ -174,10 +170,6 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 					Response:       s.response,
 				})
 
-				// Store the failed response
-				if s.store != nil {
-					s.store.Save(s.response)
-				}
 				return len(data), nil
 			}
 
@@ -270,10 +262,6 @@ func (s *StreamingResponseWriter) processChunk(dataStr string) {
 			Response:       s.response,
 		})
 
-		// Store the failed response
-		if s.store != nil {
-			s.store.Save(s.response)
-		}
 		return
 	}
 
@@ -555,26 +543,47 @@ func (s *StreamingResponseWriter) finalize() {
 			SequenceNumber: s.nextSeq(),
 			Response:       s.response,
 		})
-	} else if !s.failedEmitted {
+	} else if !s.terminalEmitted {
 		s.sendEvent(EventResponseFailed, &StreamEvent{
 			Type:           EventResponseFailed,
 			SequenceNumber: s.nextSeq(),
 			Response:       s.response,
 		})
 	}
-
-	// Store the final response
-	if s.store != nil {
-		s.store.Save(s.response)
-	}
 }
 
-// failOnUnexpectedEOF handles an upstream that returned after starting SSE
-// without signaling either a finish reason or [DONE].
-func (s *StreamingResponseWriter) failOnUnexpectedEOF() {
-	if !s.headersSent || s.response.Status != StatusInProgress || s.response.FinishReason != "" {
+// finishOnEOF closes a started SSE stream after the upstream handler returns.
+// A finish reason can arrive before a final usage chunk even if [DONE] never does.
+func (s *StreamingResponseWriter) finishOnEOF() {
+	if s.terminalEmitted {
 		return
 	}
+	if !s.headersSent {
+		s.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	if s.response.FinishReason != "" {
+		s.finalize()
+		return
+	}
+	// Preserve the already streamed deltas without sending successful item
+	// completion events for a partial message or function call.
+	const partial = "incomplete"
+	output := make([]OutputItem, s.nextOutputIndex)
+	if s.currentItemID != "" {
+		s.response.OutputText = s.accumulatedContent.String()
+		output[s.messageOutputIndex] = OutputItem{
+			ID: s.currentItemID, Type: ItemTypeMessage, Role: "assistant", Status: partial,
+			Content: []ContentPart{{
+				Type: ContentTypeOutputText, Text: s.response.OutputText, Annotations: []Annotation{},
+			}},
+		}
+	}
+	for i, call := range s.toolCalls {
+		call.Status = partial
+		output[s.toolCallOutputIndex(i)] = call
+	}
+	s.response.Output = append(s.response.Output, output...)
 	s.response.Status = StatusFailed
 	s.response.Error = &ErrorDetail{
 		Code:    "server_error",
@@ -585,15 +594,17 @@ func (s *StreamingResponseWriter) failOnUnexpectedEOF() {
 		SequenceNumber: s.nextSeq(),
 		Response:       s.response,
 	})
-	if s.store != nil {
-		s.store.Save(s.response)
-	}
 }
 
 // sendEvent sends an SSE event.
 func (s *StreamingResponseWriter) sendEvent(eventType string, event *StreamEvent) {
-	if eventType == EventResponseFailed {
-		s.failedEmitted = true
+	switch eventType {
+	case EventResponseCompleted, EventResponseIncomplete, EventResponseFailed:
+		s.terminalEmitted = true
+		// Once the terminal event is flushed, the client can immediately fetch this ID.
+		if s.store != nil {
+			s.store.Save(s.response)
+		}
 	}
 	data, err := json.Marshal(event)
 	if err != nil {

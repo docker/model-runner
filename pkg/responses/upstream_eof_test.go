@@ -13,6 +13,9 @@ import (
 func TestUpstreamStreamEnd(t *testing.T) {
 	const text = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
 	const tool = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\"}}]}}]}\n\n"
+	const stop = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+	const usage = "data: {\"choices\":[],\"usage\":{\"total_tokens\":7}}\n\n"
+	const filtered = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n"
 	const done = "data: [DONE]\n\n"
 	for _, tc := range []struct {
 		name          string
@@ -24,6 +27,9 @@ func TestUpstreamStreamEnd(t *testing.T) {
 		{"tool", []string{tool}, true, false, StatusFailed, "server_error"},
 		{"empty", nil, true, false, StatusFailed, "server_error"},
 		{"no_store", []string{text}, false, false, StatusFailed, "server_error"},
+		{"stop_without_done", []string{text, stop, usage}, true, false, StatusCompleted, ""},
+		{"stop_with_done", []string{text, stop, usage, done}, true, false, StatusCompleted, ""},
+		{"filter_without_done", []string{text, filtered}, true, false, StatusFailed, "content_filter"},
 		{"done", []string{text, done}, true, false, StatusCompleted, ""},
 		{"malformed", []string{"data: {oops\n\n"}, true, false, StatusFailed, ""},
 		{"canceled", []string{text}, true, true, "", ""},
@@ -59,6 +65,20 @@ func TestUpstreamStreamEnd(t *testing.T) {
 					if event.Type != "response."+tc.want || event.Response == nil || event.Response.Status != tc.want {
 						t.Fatalf("unexpected terminal event: %+v", event)
 					}
+					if strings.HasPrefix(tc.name, "stop_") && (event.Response.OutputText != "hi" || event.Response.Usage == nil || event.Response.Usage.TotalTokens != 7) {
+						t.Error("final response lost text or late usage")
+					}
+					if tc.name == "text" || tc.name == "tool" {
+						if len(event.Response.Output) != 1 || event.Response.Output[0].Status != "incomplete" {
+							t.Fatalf("partial output = %+v", event.Response.Output)
+						}
+						if tc.name == "text" && event.Response.OutputText != "hi" {
+							t.Error("lost partial output text")
+						}
+						if tc.name == "tool" && event.Response.Output[0].Arguments != "{" {
+							t.Error("lost partial function arguments")
+						}
+					}
 					if tc.code != "" && (event.Response.Error == nil || event.Response.Error.Code != tc.code) {
 						t.Fatalf("unexpected error: %+v", event.Response.Error)
 					}
@@ -78,6 +98,48 @@ func TestUpstreamStreamEnd(t *testing.T) {
 			}
 			if stored, ok := h.store.Get(id); ok != tc.store || (ok && stored.Status != tc.want) {
 				t.Errorf("stored=%t, want stored=%t with status %s", ok, tc.store, tc.want)
+			}
+		})
+	}
+}
+
+type eofRecorder struct {
+	*httptest.ResponseRecorder
+	onFlush func()
+}
+
+func (w *eofRecorder) Flush() {
+	w.ResponseRecorder.Flush()
+	w.onFlush()
+}
+
+func TestUpstreamEOFStoreBeforeFlush(t *testing.T) {
+	for _, writeHeader := range []bool{false, true} {
+		t.Run(fmt.Sprintf("headers=%t", writeHeader), func(t *testing.T) {
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if writeHeader {
+					w.WriteHeader(http.StatusOK)
+				}
+			})
+			h := NewHTTPHandler(nil, upstream, nil)
+			t.Cleanup(h.Close)
+			response := NewResponse("resp_eof", "test")
+			w := &eofRecorder{ResponseRecorder: httptest.NewRecorder()}
+			observed := false
+			w.onFlush = func() {
+				if strings.Contains(w.Body.String(), "event: response.failed") {
+					observed = true
+					if stored, ok := h.store.Get(response.ID); !ok || stored.Status != StatusFailed {
+						t.Error("failed response not available when the terminal event was flushed")
+					}
+				}
+			}
+			h.handleStreaming(w, httptest.NewRequest(http.MethodPost, "/", http.NoBody), response, true)
+			if !observed {
+				t.Error("missing response.failed")
+			}
+			if !writeHeader && w.Code != http.StatusBadGateway {
+				t.Errorf("empty upstream returned HTTP %d", w.Code)
 			}
 		})
 	}

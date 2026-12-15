@@ -176,7 +176,7 @@ func (h *HTTPHandler) handleStreaming(w http.ResponseWriter, upstreamReq *http.R
 	// Forward to scheduler
 	h.schedulerHTTP.ServeHTTP(streamWriter, upstreamReq)
 	if upstreamReq.Context().Err() == nil {
-		streamWriter.failOnUnexpectedEOF()
+		streamWriter.finishOnEOF()
 	}
 }
 
