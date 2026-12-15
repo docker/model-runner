@@ -569,6 +569,27 @@ func (s *StreamingResponseWriter) finalize() {
 	}
 }
 
+// failOnUnexpectedEOF handles an upstream that returned after starting SSE
+// without signaling either a finish reason or [DONE].
+func (s *StreamingResponseWriter) failOnUnexpectedEOF() {
+	if !s.headersSent || s.response.Status != StatusInProgress || s.response.FinishReason != "" {
+		return
+	}
+	s.response.Status = StatusFailed
+	s.response.Error = &ErrorDetail{
+		Code:    "server_error",
+		Message: "Upstream stream ended without a finish reason or [DONE]",
+	}
+	s.sendEvent(EventResponseFailed, &StreamEvent{
+		Type:           EventResponseFailed,
+		SequenceNumber: s.nextSeq(),
+		Response:       s.response,
+	})
+	if s.store != nil {
+		s.store.Save(s.response)
+	}
+}
+
 // sendEvent sends an SSE event.
 func (s *StreamingResponseWriter) sendEvent(eventType string, event *StreamEvent) {
 	if eventType == EventResponseFailed {
