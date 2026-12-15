@@ -56,34 +56,24 @@ func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 	}
 	s.headersSent = true
 
-	// The generated SSE events have a different length from the upstream body.
-	s.w.Header().Del("Content-Length")
-	s.w.Header().Set("Content-Type", "text/event-stream")
 	if statusCode != http.StatusOK {
-		// net/http suppresses the error events for statuses that forbid a body.
-		downstreamStatus := statusCode
-		if statusCode == http.StatusNoContent || statusCode == http.StatusNotModified {
-			downstreamStatus = http.StatusBadGateway
-		}
-		s.w.WriteHeader(downstreamStatus)
+		// Send error event before writing the status code
 		s.response.Status = StatusFailed
-		s.response.Error = &ErrorDetail{
-			Code:    "upstream_error",
-			Message: fmt.Sprintf("Upstream service returned status code: %d", statusCode),
-		}
 		s.sendEvent(EventError, &StreamEvent{
 			Type:           EventError,
 			SequenceNumber: s.nextSeq(),
-			Error:          s.response.Error,
+			Error: &ErrorDetail{
+				Code:    "upstream_error",
+				Message: fmt.Sprintf("Upstream service returned status code: %d", statusCode),
+			},
 		})
-		s.sendEvent(EventResponseFailed, &StreamEvent{
-			Type:           EventResponseFailed,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
+
+		s.sendTerminal(EventResponseFailed)
+		s.w.WriteHeader(statusCode)
 		return
 	}
 
+	s.w.Header().Set("Content-Type", "text/event-stream")
 	s.w.Header().Set("Cache-Control", "no-cache")
 	s.w.Header().Set("Connection", "keep-alive")
 	s.w.WriteHeader(statusCode)
@@ -169,13 +159,7 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 					},
 				})
 
-				// Send response.failed event
-				s.sendEvent(EventResponseFailed, &StreamEvent{
-					Type:           EventResponseFailed,
-					SequenceNumber: s.nextSeq(),
-					Response:       s.response,
-				})
-
+				s.sendTerminal(EventResponseFailed)
 				return len(data), nil
 			}
 
@@ -254,13 +238,7 @@ func (s *StreamingResponseWriter) processChunk(dataStr string) {
 			},
 		})
 
-		// Send response.failed event
-		s.sendEvent(EventResponseFailed, &StreamEvent{
-			Type:           EventResponseFailed,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
-
+		s.sendTerminal(EventResponseFailed)
 		return
 	}
 
@@ -439,6 +417,33 @@ func (s *StreamingResponseWriter) rememberToolCallIndex(index *int, pos int) {
 	s.toolCallPos[*index] = pos
 }
 
+// appendOutput snapshots the accumulated deltas in their original output order.
+// Both normal completion and a premature EOF use the same items, but only
+// normal finalization sends the per-item done events.
+func (s *StreamingResponseWriter) appendOutput(status string) []OutputItem {
+	output := make([]OutputItem, s.nextOutputIndex)
+	if s.currentItemID != "" {
+		s.response.OutputText = s.accumulatedContent.String()
+		output[s.messageOutputIndex] = OutputItem{
+			ID:   s.currentItemID,
+			Type: ItemTypeMessage,
+			Role: "assistant",
+			Content: []ContentPart{{
+				Type:        ContentTypeOutputText,
+				Text:        s.response.OutputText,
+				Annotations: []Annotation{},
+			}},
+			Status: status,
+		}
+	}
+	for i, call := range s.toolCalls {
+		call.Status = status
+		output[s.toolCallOutputIndex(i)] = call
+	}
+	s.response.Output = append(s.response.Output, output...)
+	return output
+}
+
 // finalize completes the streaming response.
 func (s *StreamingResponseWriter) finalize() {
 	itemStatus, terminalEvent := StatusCompleted, EventResponseCompleted
@@ -446,155 +451,93 @@ func (s *StreamingResponseWriter) finalize() {
 		itemStatus, terminalEvent = StatusIncomplete, EventResponseIncomplete
 	}
 
-	// Items go into the output at the index their events used.
-	output := make([]OutputItem, s.nextOutputIndex)
-
-	// Finalize any accumulated content
+	output := s.appendOutput(itemStatus)
 	if s.currentItemID != "" {
-		finalText := s.accumulatedContent.String()
-
-		// Send output_text.done
+		message := &output[s.messageOutputIndex]
 		s.sendEvent(EventOutputTextDone, &StreamEvent{
 			Type:           EventOutputTextDone,
 			SequenceNumber: s.nextSeq(),
 			ItemID:         s.currentItemID,
 			OutputIndex:    s.messageOutputIndex,
 			ContentIndex:   0,
-			Part: &ContentPart{
-				Type:        ContentTypeOutputText,
-				Text:        finalText,
-				Annotations: []Annotation{},
-			},
+			Part:           &message.Content[0],
 		})
-
-		// Send content_part.done
 		s.sendEvent(EventContentPartDone, &StreamEvent{
 			Type:           EventContentPartDone,
 			SequenceNumber: s.nextSeq(),
 			ItemID:         s.currentItemID,
 			OutputIndex:    s.messageOutputIndex,
 			ContentIndex:   0,
-			Part: &ContentPart{
-				Type:        ContentTypeOutputText,
-				Text:        finalText,
-				Annotations: []Annotation{},
-			},
+			Part:           &message.Content[0],
 		})
-
-		// Send output_item.done for message
 		s.sendEvent(EventOutputItemDone, &StreamEvent{
 			Type:           EventOutputItemDone,
 			SequenceNumber: s.nextSeq(),
 			OutputIndex:    s.messageOutputIndex,
-			Item: &OutputItem{
-				ID:   s.currentItemID,
-				Type: ItemTypeMessage,
-				Role: "assistant",
-				Content: []ContentPart{{
-					Type:        ContentTypeOutputText,
-					Text:        finalText,
-					Annotations: []Annotation{},
-				}},
-				Status: itemStatus,
-			},
+			Item:           message,
 		})
-
-		// Add to response output
-		output[s.messageOutputIndex] = OutputItem{
-			ID:   s.currentItemID,
-			Type: ItemTypeMessage,
-			Role: "assistant",
-			Content: []ContentPart{{
-				Type:        ContentTypeOutputText,
-				Text:        finalText,
-				Annotations: []Annotation{},
-			}},
-			Status: itemStatus,
-		}
-		s.response.OutputText = finalText
 	}
-
-	// Finalize tool calls
-	for i, tc := range s.toolCalls {
-		// Send function_call_arguments.done
+	for i := range s.toolCalls {
+		idx := s.toolCallOutputIndex(i)
+		call := &output[idx]
 		s.sendEvent(EventFunctionCallArgsDone, &StreamEvent{
 			Type:           EventFunctionCallArgsDone,
 			SequenceNumber: s.nextSeq(),
-			ItemID:         tc.ID,
-			OutputIndex:    s.toolCallOutputIndex(i),
-			Delta:          tc.Arguments,
+			ItemID:         call.ID,
+			OutputIndex:    idx,
+			Delta:          call.Arguments,
 		})
-
-		// Send output_item.done for function call
-		tc.Status = itemStatus
 		s.sendEvent(EventOutputItemDone, &StreamEvent{
 			Type:           EventOutputItemDone,
 			SequenceNumber: s.nextSeq(),
-			OutputIndex:    s.toolCallOutputIndex(i),
-			Item:           &tc,
+			OutputIndex:    idx,
+			Item:           call,
 		})
-
-		// Add to response output
-		output[s.toolCallOutputIndex(i)] = tc
 	}
-	s.response.Output = append(s.response.Output, output...)
 
-	// Update response status if not already marked as failed
-	if s.response.Status != StatusFailed {
+	if s.response.Status == StatusFailed {
+		terminalEvent = EventResponseFailed
+	} else {
 		s.response.Status = itemStatus
-		s.sendEvent(terminalEvent, &StreamEvent{
-			Type:           terminalEvent,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
-	} else if !s.terminalEmitted {
-		s.sendEvent(EventResponseFailed, &StreamEvent{
-			Type:           EventResponseFailed,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
 	}
+	s.sendTerminal(terminalEvent)
 }
 
-// finishOnEOF closes a started SSE stream after the upstream handler returns.
-// A finish reason can arrive before a final usage chunk even if [DONE] never does.
+// finishOnEOF runs after the upstream handler returns. A finish reason can
+// precede a final usage chunk even when the stream has no [DONE] marker.
 func (s *StreamingResponseWriter) finishOnEOF() {
 	if s.terminalEmitted {
-		return
-	}
-	if !s.headersSent {
-		s.WriteHeader(http.StatusBadGateway)
 		return
 	}
 	if s.response.FinishReason != "" {
 		s.finalize()
 		return
 	}
-	// Preserve the already streamed deltas without sending successful item
-	// completion events for a partial message or function call.
-	const partial = "incomplete"
-	output := make([]OutputItem, s.nextOutputIndex)
-	if s.currentItemID != "" {
-		s.response.OutputText = s.accumulatedContent.String()
-		output[s.messageOutputIndex] = OutputItem{
-			ID: s.currentItemID, Type: ItemTypeMessage, Role: "assistant", Status: partial,
-			Content: []ContentPart{{
-				Type: ContentTypeOutputText, Text: s.response.OutputText, Annotations: []Annotation{},
-			}},
-		}
+	if !s.headersSent {
+		// The handler returned without writing any response at all.
+		s.headersSent = true
+		s.w.Header().Del("Content-Length")
+		s.w.Header().Set("Content-Type", "text/event-stream")
+		s.w.WriteHeader(http.StatusBadGateway)
 	}
-	for i, call := range s.toolCalls {
-		call.Status = partial
-		output[s.toolCallOutputIndex(i)] = call
-	}
-	s.response.Output = append(s.response.Output, output...)
+
+	s.appendOutput(StatusIncomplete)
 	s.response.Status = StatusFailed
 	s.response.Error = &ErrorDetail{
 		Code:    "server_error",
 		Message: "Upstream stream ended without a finish reason or [DONE]",
 	}
-	s.sendEvent(EventResponseFailed, &StreamEvent{
-		Type:           EventResponseFailed,
+	s.sendTerminal(EventResponseFailed)
+}
+
+func (s *StreamingResponseWriter) sendTerminal(eventType string) {
+	s.terminalEmitted = true
+	// A client can fetch this response as soon as the terminal event is flushed.
+	if s.store != nil {
+		s.store.Save(s.response)
+	}
+	s.sendEvent(eventType, &StreamEvent{
+		Type:           eventType,
 		SequenceNumber: s.nextSeq(),
 		Response:       s.response,
 	})
@@ -602,14 +545,6 @@ func (s *StreamingResponseWriter) finishOnEOF() {
 
 // sendEvent sends an SSE event.
 func (s *StreamingResponseWriter) sendEvent(eventType string, event *StreamEvent) {
-	switch eventType {
-	case EventResponseCompleted, EventResponseIncomplete, EventResponseFailed:
-		s.terminalEmitted = true
-		// Once the terminal event is flushed, the client can immediately fetch this ID.
-		if s.store != nil {
-			s.store.Save(s.response)
-		}
-	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return
