@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,6 +141,44 @@ func TestUpstreamEOFStoreBeforeFlush(t *testing.T) {
 			}
 			if !writeHeader && w.Code != http.StatusBadGateway {
 				t.Errorf("empty upstream returned HTTP %d", w.Code)
+			}
+		})
+	}
+}
+
+func TestUpstreamErrorStreamStatus(t *testing.T) {
+	// ResponseRecorder accepts bodies that net/http would suppress on the wire.
+	for _, tc := range []struct{ upstream, want int }{
+		{http.StatusNoContent, http.StatusBadGateway},
+		{http.StatusNotModified, http.StatusBadGateway},
+		{http.StatusBadRequest, http.StatusBadRequest},
+	} {
+		t.Run(http.StatusText(tc.upstream), func(t *testing.T) {
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "0")
+				w.WriteHeader(tc.upstream)
+			})
+			h := NewHTTPHandler(nil, upstream, nil)
+			t.Cleanup(h.Close)
+			server := httptest.NewServer(http.HandlerFunc(h.handleCreate))
+			t.Cleanup(server.Close)
+
+			body := strings.NewReader(`{"model":"test","input":"hi","stream":true}`)
+			resp, err := server.Client().Post(server.URL+"/v1/responses", "application/json", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != tc.want {
+				t.Errorf("HTTP status = %d, want %d", resp.StatusCode, tc.want)
+			}
+			stream := string(data)
+			if strings.Count(stream, "event: error\n") != 1 || strings.Count(stream, "event: response.failed\n") != 1 {
+				t.Errorf("expected one error and one response.failed, got %q", stream)
 			}
 		})
 	}

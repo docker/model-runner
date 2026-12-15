@@ -56,9 +56,16 @@ func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 	}
 	s.headersSent = true
 
+	// The generated SSE events have a different length from the upstream body.
+	s.w.Header().Del("Content-Length")
+	s.w.Header().Set("Content-Type", "text/event-stream")
 	if statusCode != http.StatusOK {
-		s.w.Header().Set("Content-Type", "text/event-stream")
-		s.w.WriteHeader(statusCode)
+		// net/http suppresses the error events for statuses that forbid a body.
+		downstreamStatus := statusCode
+		if statusCode == http.StatusNoContent || statusCode == http.StatusNotModified {
+			downstreamStatus = http.StatusBadGateway
+		}
+		s.w.WriteHeader(downstreamStatus)
 		s.response.Status = StatusFailed
 		s.response.Error = &ErrorDetail{
 			Code:    "upstream_error",
@@ -77,7 +84,6 @@ func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 		return
 	}
 
-	s.w.Header().Set("Content-Type", "text/event-stream")
 	s.w.Header().Set("Cache-Control", "no-cache")
 	s.w.Header().Set("Connection", "keep-alive")
 	s.w.WriteHeader(statusCode)
