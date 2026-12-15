@@ -218,10 +218,7 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 						case "stop", "tool_calls":
 							s.response.Status = StatusCompleted
 						case "length":
-							s.response.Status = StatusCompleted // or potentially a different status for truncation
-							if s.response.IncompleteDetails == nil {
-								s.response.IncompleteDetails = &IncompleteDetails{Reason: "max_tokens"}
-							}
+							s.response.markTruncated()
 						case "content_filter":
 							s.response.Status = StatusFailed
 							if s.response.Error == nil {
@@ -454,6 +451,11 @@ func (s *StreamingResponseWriter) rememberToolCallIndex(index *int, pos int) {
 
 // finalize completes the streaming response.
 func (s *StreamingResponseWriter) finalize() {
+	itemStatus, terminalEvent := StatusCompleted, EventResponseCompleted
+	if s.response.Status == StatusIncomplete {
+		itemStatus, terminalEvent = StatusIncomplete, EventResponseIncomplete
+	}
+
 	// Items go into the output at the index their events used.
 	output := make([]OutputItem, s.nextOutputIndex)
 
@@ -503,7 +505,7 @@ func (s *StreamingResponseWriter) finalize() {
 					Text:        finalText,
 					Annotations: []Annotation{},
 				}},
-				Status: StatusCompleted,
+				Status: itemStatus,
 			},
 		})
 
@@ -517,7 +519,7 @@ func (s *StreamingResponseWriter) finalize() {
 				Text:        finalText,
 				Annotations: []Annotation{},
 			}},
-			Status: StatusCompleted,
+			Status: itemStatus,
 		}
 		s.response.OutputText = finalText
 	}
@@ -534,7 +536,7 @@ func (s *StreamingResponseWriter) finalize() {
 		})
 
 		// Send output_item.done for function call
-		tc.Status = StatusCompleted
+		tc.Status = itemStatus
 		s.sendEvent(EventOutputItemDone, &StreamEvent{
 			Type:           EventOutputItemDone,
 			SequenceNumber: s.nextSeq(),
@@ -549,9 +551,9 @@ func (s *StreamingResponseWriter) finalize() {
 
 	// Update response status if not already marked as failed
 	if s.response.Status != StatusFailed {
-		s.response.Status = StatusCompleted
-		s.sendEvent(EventResponseCompleted, &StreamEvent{
-			Type:           EventResponseCompleted,
+		s.response.Status = itemStatus
+		s.sendEvent(terminalEvent, &StreamEvent{
+			Type:           terminalEvent,
 			SequenceNumber: s.nextSeq(),
 			Response:       s.response,
 		})
