@@ -104,3 +104,46 @@ func TestResponseFinishReason(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamFinishPrecedence(t *testing.T) {
+	const limited = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
+	const secondary = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}},{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
+	const filtered = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n"
+	const done = "data: [DONE]\n\n"
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+		want   string
+	}{
+		{"parse error before limit", []string{"data: {bad\n\n", limited, done}, StatusFailed},
+		{"filter before limit", []string{filtered, limited, done}, StatusFailed},
+		{"secondary choice hits limit", []string{secondary, done}, StatusCompleted},
+		{"primary choice hits limit", []string{secondary, limited, done}, StatusIncomplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			resp := NewResponse("resp_test", "test")
+			s := NewStreamingResponseWriter(w, resp, nil)
+			for _, chunk := range tc.chunks {
+				if _, err := s.Write([]byte(chunk)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if resp.Status != tc.want || (resp.IncompleteDetails != nil) != (tc.want == StatusIncomplete) {
+				t.Errorf("status = %s, details = %+v, want %s", resp.Status, resp.IncompleteDetails, tc.want)
+			}
+			var events []string
+			for line := range strings.SplitSeq(w.Body.String(), "\n") {
+				if name, ok := strings.CutPrefix(line, "event: "); ok {
+					switch name {
+					case EventResponseCompleted, EventResponseIncomplete, EventResponseFailed:
+						events = append(events, name)
+					}
+				}
+			}
+			if len(events) != 1 || events[0] != "response."+tc.want {
+				t.Errorf("terminal events = %v, want only response.%s", events, tc.want)
+			}
+		})
+	}
+}

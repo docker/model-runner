@@ -207,28 +207,24 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 				}
 			}
 
-			// If we have a finish_reason but an empty delta, treat this as a
-			// metadata-only final chunk and propagate the finish state.
-			if s.response != nil {
-				for _, choice := range metaEnvelope.Choices {
-					if choice.FinishReason != "" {
-						s.response.FinishReason = choice.FinishReason
-						// Update status based on finish reason
-						switch choice.FinishReason {
-						case "stop", "tool_calls":
-							s.response.Status = StatusCompleted
-						case "length":
-							s.response.markTruncated()
-						case "content_filter":
-							s.response.Status = StatusFailed
-							if s.response.Error == nil {
-								s.response.Error = &ErrorDetail{
-									Code:    "content_filter",
-									Message: "Content filtered",
-								}
+			// Match processChunk's choice and preserve an earlier failure.
+			if s.response != nil && s.response.Status != StatusFailed && len(metaEnvelope.Choices) > 0 {
+				reason := metaEnvelope.Choices[0].FinishReason
+				if reason != "" {
+					s.response.FinishReason = reason
+					switch reason {
+					case "stop", "tool_calls":
+						s.response.Status = StatusCompleted
+					case "length":
+						s.response.markTruncated()
+					case "content_filter":
+						s.response.Status = StatusFailed
+						if s.response.Error == nil {
+							s.response.Error = &ErrorDetail{
+								Code:    "content_filter",
+								Message: "Content filtered",
 							}
 						}
-						break
 					}
 				}
 			}
