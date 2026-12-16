@@ -1,62 +1,20 @@
 package llamacpp
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/jaypipes/ghw"
 )
 
-func hasNVIDIAGPU() (bool, error) {
-	gpus, err := ghw.GPU()
-	if err != nil {
-		return false, err
-	}
-	for _, gpu := range gpus.GraphicsCards {
-		if strings.ToLower(gpu.DeviceInfo.Vendor.Name) == "nvidia" {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func hasCUDA11CapableGPU(ctx context.Context, nvGPUInfoBin string) (bool, error) {
-	nvGPU, err := hasNVIDIAGPU()
-	if !nvGPU || err != nil {
-		return false, err
-	}
-	cmd := exec.CommandContext(ctx, nvGPUInfoBin)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return false, err
-	}
-	sc := bufio.NewScanner(strings.NewReader(string(out)))
-	for sc.Scan() {
-		version, found := strings.CutPrefix(sc.Text(), "driver version:")
-		if found {
-			version = strings.TrimSpace(version)
-			if len(version) != 5 {
-				return false, fmt.Errorf("unexpected NVIDIA driver version format: %s", version)
-			}
-			major, err := strconv.Atoi(version[:3])
-			if err != nil {
-				return false, fmt.Errorf("unexpected NVIDIA driver version format: %s", version)
-			}
-			minor, err := strconv.Atoi(version[3:5])
-			if err != nil {
-				return false, fmt.Errorf("unexpected NVIDIA driver version format: %s", version)
-			}
-			return major > 452 || (major == 452 && minor >= 39), nil
-		}
-	}
-	return false, nil
+	out, err := exec.CommandContext(ctx, nvGPUInfoBin).CombinedOutput()
+	return parseNVGPUInfo(string(out), err)
 }
 
 func hasSupportedAdrenoGPU() (bool, error) {
@@ -100,13 +58,11 @@ func hasOpenCL() (bool, error) {
 }
 
 func CanUseGPU(ctx context.Context, nvGPUInfoBin string) (bool, error) {
-	// We don't ship com.docker.nv-gpu-info.exe on Windows/ARM64 at the moment,
-	// so skip the CUDA check there for now. The OpenCL check is portable.
-	if runtime.GOARCH == "amd64" {
-		haveCUDA11GPU, err := hasCUDA11CapableGPU(ctx, nvGPUInfoBin)
-		if haveCUDA11GPU || err != nil {
-			return haveCUDA11GPU, err
-		}
+	switch runtime.GOARCH {
+	case "amd64":
+		return hasCUDA11CapableGPU(ctx, nvGPUInfoBin)
+	case "arm64":
+		return hasOpenCL()
 	}
-	return hasOpenCL()
+	return false, nil
 }
