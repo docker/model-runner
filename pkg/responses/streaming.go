@@ -9,14 +9,14 @@ import (
 
 // StreamingResponseWriter transforms chat completion SSE events to Responses API SSE events.
 type StreamingResponseWriter struct {
-	w              http.ResponseWriter
-	flusher        http.Flusher
-	response       *Response
-	store          *Store
-	sequenceNumber int
-	headersSent    bool
-	buffer         strings.Builder
-	failedEmitted  bool
+	w               http.ResponseWriter
+	flusher         http.Flusher
+	response        *Response
+	store           *Store
+	sequenceNumber  int
+	headersSent     bool
+	buffer          strings.Builder
+	terminalEmitted bool
 
 	// State for building the response
 	currentItemID      string
@@ -68,18 +68,7 @@ func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 			},
 		})
 
-		// Send response.failed event
-		s.sendEvent(EventResponseFailed, &StreamEvent{
-			Type:           EventResponseFailed,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
-
-		// Store the failed response
-		if s.store != nil {
-			s.store.Save(s.response)
-		}
-
+		s.sendTerminal(EventResponseFailed)
 		s.w.WriteHeader(statusCode)
 		return
 	}
@@ -128,6 +117,9 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 	}
 
 	for _, line := range lines {
+		if s.terminalEmitted {
+			break
+		}
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "data: ") {
 			continue
@@ -156,28 +148,7 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 			}
 
 			if err := json.Unmarshal([]byte(dataStr), &metaEnvelope); err != nil {
-				// Send error event for malformed JSON in metadata chunk
-				s.response.Status = StatusFailed
-				s.sendEvent(EventError, &StreamEvent{
-					Type:           EventError,
-					SequenceNumber: s.nextSeq(),
-					Error: &ErrorDetail{
-						Code:    "parse_error",
-						Message: fmt.Sprintf("Failed to parse SSE metadata chunk: %v", err),
-					},
-				})
-
-				// Send response.failed event
-				s.sendEvent(EventResponseFailed, &StreamEvent{
-					Type:           EventResponseFailed,
-					SequenceNumber: s.nextSeq(),
-					Response:       s.response,
-				})
-
-				// Store the failed response
-				if s.store != nil {
-					s.store.Save(s.response)
-				}
+				s.failParse(fmt.Sprintf("Failed to parse SSE metadata chunk: %v", err))
 				return len(data), nil
 			}
 
@@ -241,32 +212,23 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// A parse error ends the stream before [DONE] or EOF can collect prior deltas.
+func (s *StreamingResponseWriter) failParse(message string) {
+	s.appendOutput(StatusIncomplete)
+	s.response.Status = StatusFailed
+	s.sendEvent(EventError, &StreamEvent{
+		Type:           EventError,
+		SequenceNumber: s.nextSeq(),
+		Error:          &ErrorDetail{Code: "parse_error", Message: message},
+	})
+	s.sendTerminal(EventResponseFailed)
+}
+
 // processChunk processes a single SSE chunk from chat completions.
 func (s *StreamingResponseWriter) processChunk(dataStr string) {
 	var chunk ChatStreamChunk
 	if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
-		// Send error event for malformed JSON
-		s.response.Status = StatusFailed
-		s.sendEvent(EventError, &StreamEvent{
-			Type:           EventError,
-			SequenceNumber: s.nextSeq(),
-			Error: &ErrorDetail{
-				Code:    "parse_error",
-				Message: fmt.Sprintf("Failed to parse SSE chunk: %v", err),
-			},
-		})
-
-		// Send response.failed event
-		s.sendEvent(EventResponseFailed, &StreamEvent{
-			Type:           EventResponseFailed,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
-
-		// Store the failed response
-		if s.store != nil {
-			s.store.Save(s.response)
-		}
+		s.failParse(fmt.Sprintf("Failed to parse SSE chunk: %v", err))
 		return
 	}
 
@@ -445,6 +407,32 @@ func (s *StreamingResponseWriter) rememberToolCallIndex(index *int, pos int) {
 	s.toolCallPos[*index] = pos
 }
 
+// appendOutput snapshots the accumulated deltas in their original output order.
+// Only normal finalization sends the per-item done events.
+func (s *StreamingResponseWriter) appendOutput(status string) []OutputItem {
+	output := make([]OutputItem, s.nextOutputIndex)
+	if s.currentItemID != "" {
+		s.response.OutputText = s.accumulatedContent.String()
+		output[s.messageOutputIndex] = OutputItem{
+			ID:   s.currentItemID,
+			Type: ItemTypeMessage,
+			Role: "assistant",
+			Content: []ContentPart{{
+				Type:        ContentTypeOutputText,
+				Text:        s.response.OutputText,
+				Annotations: []Annotation{},
+			}},
+			Status: status,
+		}
+	}
+	for i, call := range s.toolCalls {
+		call.Status = status
+		output[s.toolCallOutputIndex(i)] = call
+	}
+	s.response.Output = append(s.response.Output, output...)
+	return output
+}
+
 // finalize completes the streaming response.
 func (s *StreamingResponseWriter) finalize() {
 	itemStatus, terminalEvent := StatusCompleted, EventResponseCompleted
@@ -452,126 +440,100 @@ func (s *StreamingResponseWriter) finalize() {
 		itemStatus, terminalEvent = StatusIncomplete, EventResponseIncomplete
 	}
 
-	// Items go into the output at the index their events used.
-	output := make([]OutputItem, s.nextOutputIndex)
-
-	// Finalize any accumulated content
+	output := s.appendOutput(itemStatus)
 	if s.currentItemID != "" {
-		finalText := s.accumulatedContent.String()
-
-		// Send output_text.done
+		message := &output[s.messageOutputIndex]
 		s.sendEvent(EventOutputTextDone, &StreamEvent{
 			Type:           EventOutputTextDone,
 			SequenceNumber: s.nextSeq(),
 			ItemID:         s.currentItemID,
 			OutputIndex:    s.messageOutputIndex,
 			ContentIndex:   0,
-			Part: &ContentPart{
-				Type:        ContentTypeOutputText,
-				Text:        finalText,
-				Annotations: []Annotation{},
-			},
+			Part:           &message.Content[0],
 		})
-
-		// Send content_part.done
 		s.sendEvent(EventContentPartDone, &StreamEvent{
 			Type:           EventContentPartDone,
 			SequenceNumber: s.nextSeq(),
 			ItemID:         s.currentItemID,
 			OutputIndex:    s.messageOutputIndex,
 			ContentIndex:   0,
-			Part: &ContentPart{
-				Type:        ContentTypeOutputText,
-				Text:        finalText,
-				Annotations: []Annotation{},
-			},
+			Part:           &message.Content[0],
 		})
-
-		// Send output_item.done for message
 		s.sendEvent(EventOutputItemDone, &StreamEvent{
 			Type:           EventOutputItemDone,
 			SequenceNumber: s.nextSeq(),
 			OutputIndex:    s.messageOutputIndex,
-			Item: &OutputItem{
-				ID:   s.currentItemID,
-				Type: ItemTypeMessage,
-				Role: "assistant",
-				Content: []ContentPart{{
-					Type:        ContentTypeOutputText,
-					Text:        finalText,
-					Annotations: []Annotation{},
-				}},
-				Status: itemStatus,
-			},
+			Item:           message,
 		})
-
-		// Add to response output
-		output[s.messageOutputIndex] = OutputItem{
-			ID:   s.currentItemID,
-			Type: ItemTypeMessage,
-			Role: "assistant",
-			Content: []ContentPart{{
-				Type:        ContentTypeOutputText,
-				Text:        finalText,
-				Annotations: []Annotation{},
-			}},
-			Status: itemStatus,
-		}
-		s.response.OutputText = finalText
 	}
-
-	// Finalize tool calls
-	for i, tc := range s.toolCalls {
-		// Send function_call_arguments.done
+	for i := range s.toolCalls {
+		idx := s.toolCallOutputIndex(i)
+		call := &output[idx]
 		s.sendEvent(EventFunctionCallArgsDone, &StreamEvent{
 			Type:           EventFunctionCallArgsDone,
 			SequenceNumber: s.nextSeq(),
-			ItemID:         tc.ID,
-			OutputIndex:    s.toolCallOutputIndex(i),
-			Delta:          tc.Arguments,
+			ItemID:         call.ID,
+			OutputIndex:    idx,
+			Delta:          call.Arguments,
 		})
-
-		// Send output_item.done for function call
-		tc.Status = itemStatus
 		s.sendEvent(EventOutputItemDone, &StreamEvent{
 			Type:           EventOutputItemDone,
 			SequenceNumber: s.nextSeq(),
-			OutputIndex:    s.toolCallOutputIndex(i),
-			Item:           &tc,
+			OutputIndex:    idx,
+			Item:           call,
 		})
-
-		// Add to response output
-		output[s.toolCallOutputIndex(i)] = tc
 	}
-	s.response.Output = append(s.response.Output, output...)
 
-	// Update response status if not already marked as failed
-	if s.response.Status != StatusFailed {
+	if s.response.Status == StatusFailed {
+		terminalEvent = EventResponseFailed
+	} else {
 		s.response.Status = itemStatus
-		s.sendEvent(terminalEvent, &StreamEvent{
-			Type:           terminalEvent,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
-	} else if !s.failedEmitted {
-		s.sendEvent(EventResponseFailed, &StreamEvent{
-			Type:           EventResponseFailed,
-			SequenceNumber: s.nextSeq(),
-			Response:       s.response,
-		})
+	}
+	s.sendTerminal(terminalEvent)
+}
+
+// finishOnEOF runs after the upstream handler returns. A finish reason can
+// precede a final usage chunk even when the stream has no [DONE] marker.
+func (s *StreamingResponseWriter) finishOnEOF() {
+	if s.terminalEmitted {
+		return
+	}
+	if s.response.FinishReason != "" {
+		s.finalize()
+		return
+	}
+	if !s.headersSent {
+		// The handler returned without writing any response at all.
+		s.headersSent = true
+		s.w.Header().Del("Content-Length")
+		s.w.Header().Set("Content-Type", "text/event-stream")
+		s.w.WriteHeader(http.StatusBadGateway)
 	}
 
-	// Store the final response
+	s.appendOutput(StatusIncomplete)
+	s.response.Status = StatusFailed
+	s.response.Error = &ErrorDetail{
+		Code:    "server_error",
+		Message: "Upstream stream ended without a finish reason or [DONE]",
+	}
+	s.sendTerminal(EventResponseFailed)
+}
+
+func (s *StreamingResponseWriter) sendTerminal(eventType string) {
+	s.terminalEmitted = true
+	// A client can fetch this response as soon as the terminal event is flushed.
 	if s.store != nil {
 		s.store.Save(s.response)
 	}
+	s.sendEvent(eventType, &StreamEvent{
+		Type:           eventType,
+		SequenceNumber: s.nextSeq(),
+		Response:       s.response,
+	})
 }
 
 // sendEvent sends an SSE event.
 func (s *StreamingResponseWriter) sendEvent(eventType string, event *StreamEvent) {
-	if eventType == EventResponseFailed {
-		s.failedEmitted = true
-	}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return
