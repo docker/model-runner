@@ -32,18 +32,11 @@ func parseNVGPUInfo(out string, runErr error) (bool, error) {
 		version, found := strings.CutPrefix(sc.Text(), "driver version:")
 		if found {
 			version = strings.TrimSpace(version)
-			if len(version) != 5 {
+			v, err := strconv.ParseUint(version, 10, 32)
+			if len(version) != 5 || err != nil {
 				return false, fmt.Errorf("unexpected NVIDIA driver version format: %s", version)
 			}
-			major, err := strconv.Atoi(version[:3])
-			if err != nil {
-				return false, fmt.Errorf("unexpected NVIDIA driver version format: %s", version)
-			}
-			minor, err := strconv.Atoi(version[3:5])
-			if err != nil {
-				return false, fmt.Errorf("unexpected NVIDIA driver version format: %s", version)
-			}
-			return major > 452 || (major == 452 && minor >= 39), nil
+			return v >= 45239, nil
 		}
 	}
 	return false, nil
