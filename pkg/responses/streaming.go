@@ -148,18 +148,7 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 			}
 
 			if err := json.Unmarshal([]byte(dataStr), &metaEnvelope); err != nil {
-				// Send error event for malformed JSON in metadata chunk
-				s.response.Status = StatusFailed
-				s.sendEvent(EventError, &StreamEvent{
-					Type:           EventError,
-					SequenceNumber: s.nextSeq(),
-					Error: &ErrorDetail{
-						Code:    "parse_error",
-						Message: fmt.Sprintf("Failed to parse SSE metadata chunk: %v", err),
-					},
-				})
-
-				s.sendTerminal(EventResponseFailed)
+				s.failParse(fmt.Sprintf("Failed to parse SSE metadata chunk: %v", err))
 				return len(data), nil
 			}
 
@@ -223,22 +212,23 @@ func (s *StreamingResponseWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// A parse error ends the stream before [DONE] or EOF can collect prior deltas.
+func (s *StreamingResponseWriter) failParse(message string) {
+	s.appendOutput(StatusIncomplete)
+	s.response.Status = StatusFailed
+	s.sendEvent(EventError, &StreamEvent{
+		Type:           EventError,
+		SequenceNumber: s.nextSeq(),
+		Error:          &ErrorDetail{Code: "parse_error", Message: message},
+	})
+	s.sendTerminal(EventResponseFailed)
+}
+
 // processChunk processes a single SSE chunk from chat completions.
 func (s *StreamingResponseWriter) processChunk(dataStr string) {
 	var chunk ChatStreamChunk
 	if err := json.Unmarshal([]byte(dataStr), &chunk); err != nil {
-		// Send error event for malformed JSON
-		s.response.Status = StatusFailed
-		s.sendEvent(EventError, &StreamEvent{
-			Type:           EventError,
-			SequenceNumber: s.nextSeq(),
-			Error: &ErrorDetail{
-				Code:    "parse_error",
-				Message: fmt.Sprintf("Failed to parse SSE chunk: %v", err),
-			},
-		})
-
-		s.sendTerminal(EventResponseFailed)
+		s.failParse(fmt.Sprintf("Failed to parse SSE chunk: %v", err))
 		return
 	}
 
@@ -418,8 +408,7 @@ func (s *StreamingResponseWriter) rememberToolCallIndex(index *int, pos int) {
 }
 
 // appendOutput snapshots the accumulated deltas in their original output order.
-// Both normal completion and a premature EOF use the same items, but only
-// normal finalization sends the per-item done events.
+// Only normal finalization sends the per-item done events.
 func (s *StreamingResponseWriter) appendOutput(status string) []OutputItem {
 	output := make([]OutputItem, s.nextOutputIndex)
 	if s.currentItemID != "" {

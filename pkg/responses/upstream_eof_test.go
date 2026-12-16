@@ -18,6 +18,9 @@ func TestUpstreamStreamEnd(t *testing.T) {
 	const limited = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"
 	const filtered = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\n"
 	const done = "data: [DONE]\n\n"
+	const badMetadata = "data: {oops\n\n"
+	// Valid JSON passes the metadata decoder, but content must be a string.
+	const badDelta = "data: {\"choices\":[{\"delta\":{\"content\":42}}]}\n\n"
 	for _, tc := range []struct {
 		name          string
 		chunks        []string
@@ -27,6 +30,8 @@ func TestUpstreamStreamEnd(t *testing.T) {
 		{"text", []string{text}, true, false, StatusFailed, "server_error"},
 		{"tool", []string{tool}, true, false, StatusFailed, "server_error"},
 		{"tool_then_text", []string{tool, text}, true, false, StatusFailed, "server_error"},
+		{"tool_then_text_bad_metadata", []string{tool, text, badMetadata + done}, true, false, StatusFailed, ""},
+		{"tool_then_text_bad_delta", []string{tool, text, badDelta, done}, true, false, StatusFailed, ""},
 		{"limit_without_done", []string{text, limited, usage}, true, false, StatusIncomplete, ""},
 		{"duplicate_done", []string{text, stop, usage, done + done, text}, true, false, StatusCompleted, ""},
 		{"empty", nil, true, false, StatusFailed, "server_error"},
@@ -35,7 +40,7 @@ func TestUpstreamStreamEnd(t *testing.T) {
 		{"stop_with_done", []string{text, stop, usage, done}, true, false, StatusCompleted, ""},
 		{"filter_without_done", []string{text, filtered}, true, false, StatusFailed, "content_filter"},
 		{"done", []string{text, done}, true, false, StatusCompleted, ""},
-		{"malformed", []string{"data: {oops\n\n"}, true, false, StatusFailed, ""},
+		{"malformed", []string{badMetadata}, true, false, StatusFailed, ""},
 		{"canceled", []string{text}, true, true, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,6 +54,7 @@ func TestUpstreamStreamEnd(t *testing.T) {
 				req = req.WithContext(ctx)
 			}
 			h.handleCreate(w, req)
+			mixed := strings.HasPrefix(tc.name, "tool_then_text")
 			var id string
 			terminals := 0
 			for line := range strings.SplitSeq(w.Body.String(), "\n") {
@@ -65,7 +71,7 @@ func TestUpstreamStreamEnd(t *testing.T) {
 				}
 				switch event.Type {
 				case EventOutputItemDone, EventContentPartDone, EventOutputTextDone, EventFunctionCallArgsDone:
-					if tc.code == "server_error" {
+					if tc.code == "server_error" || mixed {
 						t.Errorf("unexpected %s after partial output", event.Type)
 					}
 				case EventResponseCompleted, EventResponseIncomplete, EventResponseFailed:
@@ -79,12 +85,8 @@ func TestUpstreamStreamEnd(t *testing.T) {
 					if tc.want == StatusIncomplete && (event.Response.IncompleteDetails == nil || event.Response.IncompleteDetails.Reason != "max_output_tokens") {
 						t.Fatalf("incomplete details = %+v", event.Response.IncompleteDetails)
 					}
-					if tc.name == "tool_then_text" {
-						items := event.Response.Output
-						if len(items) != 2 || items[0].Arguments != "{" || items[1].Type != ItemTypeMessage ||
-							items[0].Status != StatusIncomplete || items[1].Status != StatusIncomplete || event.Response.OutputText != "hi" {
-							t.Fatalf("lost or reordered partial output: %+v", items)
-						}
+					if mixed {
+						checkPartialToolAndText(t, "event", event.Response)
 					}
 					if tc.name == "text" || tc.name == "tool" {
 						if len(event.Response.Output) != 1 || event.Response.Output[0].Status != StatusIncomplete {
@@ -116,8 +118,20 @@ func TestUpstreamStreamEnd(t *testing.T) {
 			}
 			if stored, ok := h.store.Get(id); ok != tc.store || (ok && stored.Status != tc.want) {
 				t.Errorf("stored=%t, want stored=%t with status %s", ok, tc.store, tc.want)
+			} else if ok && mixed {
+				checkPartialToolAndText(t, "stored", stored)
 			}
 		})
+	}
+}
+
+func checkPartialToolAndText(t *testing.T, source string, resp *Response) {
+	t.Helper()
+	items := resp.Output
+	if len(items) != 2 || items[0].Type != ItemTypeFunctionCall || items[0].Arguments != "{" ||
+		items[1].Type != ItemTypeMessage || len(items[1].Content) != 1 || items[1].Content[0].Text != "hi" ||
+		items[0].Status != StatusIncomplete || items[1].Status != StatusIncomplete || resp.OutputText != "hi" {
+		t.Errorf("%s lost or reordered partial output: %+v", source, items)
 	}
 }
 
