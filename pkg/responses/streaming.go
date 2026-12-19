@@ -49,6 +49,15 @@ func (s *StreamingResponseWriter) Header() http.Header {
 	return s.w.Header()
 }
 
+// setSSEHeaders replaces any upstream headers with those needed for an SSE body.
+func (s *StreamingResponseWriter) setSSEHeaders() {
+	h := s.w.Header()
+	h.Del("Content-Length")
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+}
+
 // WriteHeader writes the HTTP status code.
 func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 	if s.headersSent {
@@ -56,27 +65,30 @@ func (s *StreamingResponseWriter) WriteHeader(statusCode int) {
 	}
 	s.headersSent = true
 
+	wireStatus := statusCode
+	if (statusCode >= 100 && statusCode < 200) || statusCode == http.StatusNoContent || statusCode == http.StatusNotModified {
+		wireStatus = http.StatusBadGateway
+	}
+
+	s.setSSEHeaders()
+	s.w.WriteHeader(wireStatus)
+
 	if statusCode != http.StatusOK {
-		// Send error event before writing the status code
+		errDetail := &ErrorDetail{
+			Code:    "upstream_error",
+			Message: fmt.Sprintf("Upstream service returned status code: %d", statusCode),
+		}
 		s.response.Status = StatusFailed
+		s.response.Error = errDetail
 		s.sendEvent(EventError, &StreamEvent{
 			Type:           EventError,
 			SequenceNumber: s.nextSeq(),
-			Error: &ErrorDetail{
-				Code:    "upstream_error",
-				Message: fmt.Sprintf("Upstream service returned status code: %d", statusCode),
-			},
+			Error:          errDetail,
 		})
 
 		s.sendTerminal(EventResponseFailed)
-		s.w.WriteHeader(statusCode)
 		return
 	}
-
-	s.w.Header().Set("Content-Type", "text/event-stream")
-	s.w.Header().Set("Cache-Control", "no-cache")
-	s.w.Header().Set("Connection", "keep-alive")
-	s.w.WriteHeader(statusCode)
 
 	// Send response.created event
 	s.sendEvent(EventResponseCreated, &StreamEvent{
@@ -505,8 +517,7 @@ func (s *StreamingResponseWriter) finishOnEOF() {
 	if !s.headersSent {
 		// The handler returned without writing any response at all.
 		s.headersSent = true
-		s.w.Header().Del("Content-Length")
-		s.w.Header().Set("Content-Type", "text/event-stream")
+		s.setSSEHeaders()
 		s.w.WriteHeader(http.StatusBadGateway)
 	}
 
