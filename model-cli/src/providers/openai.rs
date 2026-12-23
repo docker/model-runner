@@ -10,6 +10,16 @@ use crate::types::{
 
 use super::{build_api_url, parse_upstream_error, resolve_api_key, ByteStream, Provider};
 
+fn is_perplexity_url(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.eq_ignore_ascii_case("api.perplexity.ai"))
+        })
+        .unwrap_or(false)
+}
+
 /// OpenAI-compatible provider.
 ///
 /// Works for OpenAI and any provider that speaks the OpenAI REST API format:
@@ -30,6 +40,15 @@ impl OpenAIProvider {
         let (provider, _) = crate::config::parse_provider_model(&params.model);
         provider
     }
+
+    fn post(&self, url: &str) -> reqwest::RequestBuilder {
+        let req = self.client.post(url);
+        if is_perplexity_url(url) {
+            req.header("X-Pplx-Integration", "docker-model-runner")
+        } else {
+            req
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -48,7 +67,7 @@ impl Provider for OpenAIProvider {
         outgoing.model = actual_model.to_string();
         outgoing.stream = Some(false);
 
-        let mut req = self.client.post(&url).json(&outgoing);
+        let mut req = self.post(&url).json(&outgoing);
 
         if let Some(api_key) = resolve_api_key(provider_name, params) {
             req = req.bearer_auth(&api_key);
@@ -98,7 +117,7 @@ impl Provider for OpenAIProvider {
         outgoing.model = actual_model.to_string();
         outgoing.stream = Some(true);
 
-        let mut req = self.client.post(&url).json(&outgoing);
+        let mut req = self.post(&url).json(&outgoing);
 
         if let Some(api_key) = resolve_api_key(provider_name, params) {
             req = req.bearer_auth(&api_key);
@@ -148,7 +167,7 @@ impl Provider for OpenAIProvider {
         let mut outgoing = request.clone();
         outgoing.model = actual_model.to_string();
 
-        let mut req = self.client.post(&url).json(&outgoing);
+        let mut req = self.post(&url).json(&outgoing);
 
         if let Some(api_key) = resolve_api_key(provider_name, params) {
             req = req.bearer_auth(&api_key);
