@@ -14,7 +14,7 @@ require (
 	github.com/docker/go-units v0.5.0
 	github.com/emirpasic/gods/v2 v2.0.0-alpha
 	github.com/fatih/color v1.19.0
-	github.com/gpustack/gguf-parser-go v0.31.0
+	github.com/gpustack/gguf-parser-go v0.31.1
 	github.com/jaypipes/ghw v0.27.0
 	github.com/kolesnikovae/go-winjob v1.0.0
 	github.com/mattn/go-runewidth v0.0.33
