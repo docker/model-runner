@@ -456,9 +456,10 @@ func resolveKeepAlive(keepAlive string, options map[string]interface{}) string {
 }
 
 // isZeroKeepAlive checks if the keep-alive duration string represents zero duration.
-// Returns true for "0", "0s" or "0m". An empty string means that keep_alive is not set.
+// An empty string means that keep_alive is not set.
 func isZeroKeepAlive(keepAlive string) bool {
-	return keepAlive == "0" || keepAlive == "0s" || keepAlive == "0m"
+	ka, err := inference.ParseKeepAlive(keepAlive)
+	return err == nil && ka == inference.KeepAliveImmediate
 }
 
 // handleGenerate handles POST /api/generate
@@ -518,12 +519,7 @@ func (h *HTTPHandler) preloadModel(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 
-	// Clone the original request to preserve headers (User-Agent, auth, etc.)
-	newReq := r.Clone(ctx)
-	newReq.URL.Path = "/engines/v1/chat/completions"
-	newReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	newReq.ContentLength = int64(len(reqBody))
-	newReq.Header.Set("Content-Type", "application/json")
+	newReq := newChatCompletionsRequest(ctx, r, reqBody)
 	newReq.Header.Set("X-Preload-Only", "true")
 
 	respRecorder := &responseRecorder{
@@ -913,6 +909,18 @@ func convertToInt32(v interface{}) int32 {
 	return 0
 }
 
+// newChatCompletionsRequest builds a scheduler chat completions request with the given body.
+// It clones r to preserve headers (User-Agent, auth, etc.).
+func newChatCompletionsRequest(ctx context.Context, r *http.Request, body []byte) *http.Request {
+	newReq := r.Clone(ctx)
+	newReq.URL.Path = "/engines/v1/chat/completions"
+	newReq.Body = io.NopCloser(bytes.NewReader(body))
+	newReq.ContentLength = int64(len(body))
+	newReq.Header.Set("Content-Type", "application/json")
+	newReq.Header.Set(inference.RequestOriginHeader, inference.OriginOllamaCompletion)
+	return newReq
+}
+
 // proxyToChatCompletions proxies the request to the OpenAI chat completions endpoint
 func (h *HTTPHandler) proxyToChatCompletions(ctx context.Context, w http.ResponseWriter, r *http.Request, openAIReq map[string]interface{}, modelName string, stream bool) {
 	// Marshal the OpenAI request
@@ -922,13 +930,7 @@ func (h *HTTPHandler) proxyToChatCompletions(ctx context.Context, w http.Respons
 		return
 	}
 
-	// Clone the original request to preserve headers (User-Agent, auth, etc.)
-	newReq := r.Clone(ctx)
-	newReq.URL.Path = "/engines/v1/chat/completions"
-	newReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	newReq.ContentLength = int64(len(reqBody))
-	newReq.Header.Set("Content-Type", "application/json")
-	newReq.Header.Set(inference.RequestOriginHeader, inference.OriginOllamaCompletion)
+	newReq := newChatCompletionsRequest(ctx, r, reqBody)
 
 	if stream {
 		// Use streaming response writer that processes SSE on the fly
@@ -965,13 +967,7 @@ func (h *HTTPHandler) proxyToCompletions(ctx context.Context, w http.ResponseWri
 		return
 	}
 
-	// Clone the original request to preserve headers (User-Agent, auth, etc.)
-	newReq := r.Clone(ctx)
-	newReq.URL.Path = "/engines/v1/chat/completions"
-	newReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	newReq.ContentLength = int64(len(reqBody))
-	newReq.Header.Set("Content-Type", "application/json")
-	newReq.Header.Set(inference.RequestOriginHeader, inference.OriginOllamaCompletion)
+	newReq := newChatCompletionsRequest(ctx, r, reqBody)
 
 	if stream, ok := openAIReq["stream"].(bool); ok && stream {
 		// Use streaming response writer that processes SSE on the fly

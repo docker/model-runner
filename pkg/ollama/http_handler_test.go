@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/docker/model-runner/pkg/inference"
 )
 
 func TestConvertMessages_Multimodal(t *testing.T) {
@@ -255,6 +257,7 @@ func TestHandleGenerate_EmptyPrompt(t *testing.T) {
 		{"number 0 unloads the model", `{"model":"m","keep_alive":0}`, http.StatusOK, unload, "{}"},
 		{"string 0 unloads the model", `{"model":"m","keep_alive":"0"}`, http.StatusOK, unload, "{}"},
 		{"0s unloads the model", `{"model":"m","keep_alive":"0s"}`, http.StatusOK, unload, "{}"},
+		{"0h unloads the model", `{"model":"m","keep_alive":"0h"}`, http.StatusOK, unload, "{}"},
 		{"string 0 in options unloads the model", `{"model":"m","options":{"keep_alive":"0"}}`, http.StatusOK, unload, "{}"},
 		{"number 0 in options unloads the model", `{"model":"m","options":{"keep_alive":0}}`, http.StatusOK, unload, "{}"},
 		{"a load failure is reported", `{"model":"m"}`, http.StatusNotFound, preload, "model not found"},
@@ -263,10 +266,11 @@ func TestHandleGenerate_EmptyPrompt(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var paths []string
-			var preloadOnly, schedulerBody string
+			var preloadOnly, origin, schedulerBody string
 			schedulerHTTP := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, r.URL.Path)
 				preloadOnly = r.Header.Get("X-Preload-Only")
+				origin = r.Header.Get(inference.RequestOriginHeader)
 				b, _ := io.ReadAll(r.Body)
 				schedulerBody = string(b)
 				w.WriteHeader(tt.schedulerStatus)
@@ -284,6 +288,9 @@ func TestHandleGenerate_EmptyPrompt(t *testing.T) {
 			}
 			if got, want := preloadOnly == "true", tt.wantPath == preload; got != want {
 				t.Errorf("X-Preload-Only set = %t, want %t", got, want)
+			}
+			if tt.wantPath == preload && origin != inference.OriginOllamaCompletion {
+				t.Errorf("request origin = %q, want %q", origin, inference.OriginOllamaCompletion)
 			}
 			if !strings.Contains(schedulerBody, `"m"`) {
 				t.Errorf("scheduler request body = %s, want the model name in it", schedulerBody)
