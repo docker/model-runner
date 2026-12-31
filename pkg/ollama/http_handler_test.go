@@ -2,6 +2,11 @@ package ollama
 
 import (
 	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -230,5 +235,65 @@ func TestConvertMessages_PreservesOrder(t *testing.T) {
 	}
 	if len(content) != 2 {
 		t.Errorf("Last message should have 2 content parts (text + image), got %d", len(content))
+	}
+}
+
+func TestHandleGenerate_EmptyPrompt(t *testing.T) {
+	const (
+		preload = "/engines/v1/chat/completions"
+		unload  = "/engines/unload"
+	)
+	tests := []struct {
+		name            string
+		body            string
+		schedulerStatus int
+		wantPath        string
+		wantBody        string
+	}{
+		{"no keep_alive loads the model", `{"model":"m"}`, http.StatusOK, preload, "{}"},
+		{"empty keep_alive loads the model", `{"model":"m","prompt":"","keep_alive":""}`, http.StatusOK, preload, "{}"},
+		{"number 0 unloads the model", `{"model":"m","keep_alive":0}`, http.StatusOK, unload, "{}"},
+		{"string 0 unloads the model", `{"model":"m","keep_alive":"0"}`, http.StatusOK, unload, "{}"},
+		{"0s unloads the model", `{"model":"m","keep_alive":"0s"}`, http.StatusOK, unload, "{}"},
+		{"string 0 in options unloads the model", `{"model":"m","options":{"keep_alive":"0"}}`, http.StatusOK, unload, "{}"},
+		{"number 0 in options unloads the model", `{"model":"m","options":{"keep_alive":0}}`, http.StatusOK, unload, "{}"},
+		{"a load failure is reported", `{"model":"m"}`, http.StatusNotFound, preload, "model not found"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var paths []string
+			var preloadOnly, schedulerBody string
+			schedulerHTTP := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				preloadOnly = r.Header.Get("X-Preload-Only")
+				b, _ := io.ReadAll(r.Body)
+				schedulerBody = string(b)
+				w.WriteHeader(tt.schedulerStatus)
+				if tt.schedulerStatus != http.StatusOK {
+					_, _ = io.WriteString(w, "model not found")
+				}
+			})
+			h := NewHTTPHandler(slog.New(slog.DiscardHandler), nil, schedulerHTTP, nil, nil)
+
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, APIPrefix+"/generate", strings.NewReader(tt.body)))
+
+			if len(paths) != 1 || paths[0] != tt.wantPath {
+				t.Fatalf("scheduler requests = %v, want [%s]", paths, tt.wantPath)
+			}
+			if got, want := preloadOnly == "true", tt.wantPath == preload; got != want {
+				t.Errorf("X-Preload-Only set = %t, want %t", got, want)
+			}
+			if !strings.Contains(schedulerBody, `"m"`) {
+				t.Errorf("scheduler request body = %s, want the model name in it", schedulerBody)
+			}
+			if w.Code != tt.schedulerStatus {
+				t.Errorf("status = %d, want %d", w.Code, tt.schedulerStatus)
+			}
+			if got := strings.TrimSpace(w.Body.String()); got != tt.wantBody {
+				t.Errorf("body = %q, want %q", got, tt.wantBody)
+			}
+		})
 	}
 }
