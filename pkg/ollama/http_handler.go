@@ -403,14 +403,8 @@ func (h *HTTPHandler) configureModel(ctx context.Context, modelName string, opti
 			contextSize = convertToInt32(numCtxRaw)
 			hasContextSize = true
 		}
-		if keepAlive == "" {
-			if kaRaw, ok := options["keep_alive"]; ok && kaRaw != nil {
-				if s, ok := kaRaw.(string); ok {
-					keepAlive = s
-				}
-			}
-		}
 	}
+	keepAlive = resolveKeepAlive(keepAlive, options)
 
 	reasoningBudget := convertThinkToReasoningBudget(think)
 	hasKeepAlive := keepAlive != ""
@@ -444,10 +438,28 @@ func (h *HTTPHandler) configureModel(ctx context.Context, modelName string, opti
 	}
 }
 
+// resolveKeepAlive returns keepAlive, or the keep_alive value from options if keepAlive is empty.
+// Returns an empty string if neither is set.
+func resolveKeepAlive(keepAlive string, options map[string]interface{}) string {
+	if keepAlive != "" || options["keep_alive"] == nil {
+		return keepAlive
+	}
+	raw, err := json.Marshal(options["keep_alive"])
+	if err != nil {
+		return ""
+	}
+	var fromOptions OllamaKeepAlive
+	if err := json.Unmarshal(raw, &fromOptions); err != nil {
+		return ""
+	}
+	return string(fromOptions)
+}
+
 // isZeroKeepAlive checks if the keep-alive duration string represents zero duration.
-// Returns true for "0", "0s", "0m", or empty string.
+// An empty string means that keep_alive is not set.
 func isZeroKeepAlive(keepAlive string) bool {
-	return keepAlive == "0" || keepAlive == "0s" || keepAlive == "0m" || keepAlive == ""
+	ka, err := inference.ParseKeepAlive(keepAlive)
+	return err == nil && ka == inference.KeepAliveImmediate
 }
 
 // handleGenerate handles POST /api/generate
@@ -467,7 +479,7 @@ func (h *HTTPHandler) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		modelName = req.Model
 	}
 
-	if req.Prompt == "" && isZeroKeepAlive(string(req.KeepAlive)) {
+	if req.Prompt == "" && isZeroKeepAlive(resolveKeepAlive(string(req.KeepAlive), req.Options)) {
 		h.unloadModel(ctx, w, modelName)
 		return
 	}
@@ -476,11 +488,8 @@ func (h *HTTPHandler) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	h.configureModel(ctx, modelName, req.Options, req.Think, string(req.KeepAlive), r.UserAgent()+" (Ollama API)")
 
 	if req.Prompt == "" {
-		// Empty prompt - preload the model (already configured above)
-		// Return success response in Ollama format (empty JSON object)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("{}"))
+		// Empty prompt - load the model without running inference
+		h.preloadModel(ctx, w, r, modelName)
 		return
 	}
 
@@ -500,6 +509,35 @@ func (h *HTTPHandler) handleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	// Make request to scheduler
 	h.proxyToCompletions(ctx, w, r, openAIReq, modelName)
+}
+
+// preloadModel loads a model into memory, or keeps it loaded, without running inference
+func (h *HTTPHandler) preloadModel(ctx context.Context, w http.ResponseWriter, r *http.Request, modelName string) {
+	reqBody, err := json.Marshal(map[string]interface{}{"model": modelName})
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Failed to marshal request: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	newReq := newChatCompletionsRequest(ctx, r, reqBody)
+	newReq.Header.Set("X-Preload-Only", "true")
+
+	respRecorder := &responseRecorder{
+		statusCode: http.StatusOK,
+		headers:    make(http.Header),
+		body:       &strings.Builder{},
+	}
+	h.schedulerHTTP.ServeHTTP(respRecorder, newReq)
+
+	if respRecorder.statusCode != http.StatusOK {
+		http.Error(w, strings.TrimSpace(respRecorder.body.String()), respRecorder.statusCode)
+		return
+	}
+
+	// Return success response in Ollama format (empty JSON object)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("{}"))
 }
 
 // unloadModel unloads a model from memory
@@ -871,6 +909,18 @@ func convertToInt32(v interface{}) int32 {
 	return 0
 }
 
+// newChatCompletionsRequest builds a scheduler chat completions request with the given body.
+// It clones r to preserve headers (User-Agent, auth, etc.).
+func newChatCompletionsRequest(ctx context.Context, r *http.Request, body []byte) *http.Request {
+	newReq := r.Clone(ctx)
+	newReq.URL.Path = "/engines/v1/chat/completions"
+	newReq.Body = io.NopCloser(bytes.NewReader(body))
+	newReq.ContentLength = int64(len(body))
+	newReq.Header.Set("Content-Type", "application/json")
+	newReq.Header.Set(inference.RequestOriginHeader, inference.OriginOllamaCompletion)
+	return newReq
+}
+
 // proxyToChatCompletions proxies the request to the OpenAI chat completions endpoint
 func (h *HTTPHandler) proxyToChatCompletions(ctx context.Context, w http.ResponseWriter, r *http.Request, openAIReq map[string]interface{}, modelName string, stream bool) {
 	// Marshal the OpenAI request
@@ -880,13 +930,7 @@ func (h *HTTPHandler) proxyToChatCompletions(ctx context.Context, w http.Respons
 		return
 	}
 
-	// Clone the original request to preserve headers (User-Agent, auth, etc.)
-	newReq := r.Clone(ctx)
-	newReq.URL.Path = "/engines/v1/chat/completions"
-	newReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	newReq.ContentLength = int64(len(reqBody))
-	newReq.Header.Set("Content-Type", "application/json")
-	newReq.Header.Set(inference.RequestOriginHeader, inference.OriginOllamaCompletion)
+	newReq := newChatCompletionsRequest(ctx, r, reqBody)
 
 	if stream {
 		// Use streaming response writer that processes SSE on the fly
@@ -923,13 +967,7 @@ func (h *HTTPHandler) proxyToCompletions(ctx context.Context, w http.ResponseWri
 		return
 	}
 
-	// Clone the original request to preserve headers (User-Agent, auth, etc.)
-	newReq := r.Clone(ctx)
-	newReq.URL.Path = "/engines/v1/chat/completions"
-	newReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	newReq.ContentLength = int64(len(reqBody))
-	newReq.Header.Set("Content-Type", "application/json")
-	newReq.Header.Set(inference.RequestOriginHeader, inference.OriginOllamaCompletion)
+	newReq := newChatCompletionsRequest(ctx, r, reqBody)
 
 	if stream, ok := openAIReq["stream"].(bool); ok && stream {
 		// Use streaming response writer that processes SSE on the fly
